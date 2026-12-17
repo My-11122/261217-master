@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 为角色管理后端接口挂载统一权限校验（`role:*`），确保删除角色时清理 `user_roles` 与 `role_permissions` 关联，并按权限控制前端角色管理页的创建/编辑/删除/分配权限按钮。
+**Goal:** 为角色管理后端接口挂载统一权限校验（`role:*`），验证删除角色时 `user_roles` 与 `role_permissions` 关联已清理（实现见 `database-plan.md` Task 2），并按权限控制前端角色管理页的创建/编辑/删除/分配权限按钮。
 
-**Architecture:** 后端 `src/modules/role/api.py` 的 7 个接口通过 `Depends(require_permission("role:*"))` 接入；`RoleService.delete_role` 显式删除两张关联表后删除角色（配合 SQLite 外键开启）；前端 `app/src/pages/system/Roles.tsx` 用 `useAuth().hasPermission` 控制按钮，分配权限弹窗需 `role:assign && permission:read`。
+**Architecture:** 后端 `src/modules/role/api.py` 的 7 个接口通过 `Depends(require_permission("role:*"))` 接入；删除角色关联清理实现与测试统一归属 `database-plan.md` Task 2（`RoleService.delete_role` 显式删除两张关联表 + SQLite 外键开启），本模块只做验证；前端 `app/src/pages/system/Roles.tsx` 用 `useAuth().hasPermission` 控制按钮，分配权限弹窗需 `role:assign && permission:read`。
 
 **Tech Stack:** FastAPI、SQLAlchemy 2.0 async、Pydantic v2、React 19 + TypeScript、pytest + pytest-asyncio。
 
@@ -43,12 +43,12 @@
 | PUT | `/roles/{role_id}/permissions` | `role:assign` |
 
 - 路由顺序保持 `/search` 在 `/{role_id}` 之前（现有顺序已满足）。
-- `delete_role(role_id: int) -> None`：在同一会话内依次 `DELETE FROM user_roles WHERE role_id=:id`、`DELETE FROM role_permissions WHERE role_id=:id`、删除 `roles` 记录。
+- 删除角色关联清理：`delete_role(role_id: int) -> None` 在同一会话内先删除 `user_roles`、`role_permissions` 中该角色关联再删除 `roles` 记录（实现与测试归属 `database-plan.md` Task 2）。
 
 ### 1.2 前端页面与服务
 
 - 页面：`app/src/pages/system/Roles.tsx`（路由 `/system/roles`，需 `role:read`）。
-- 服务：`app/src/services/system.ts`（`getRoles/searchRoles/createRole/updateRole/deleteRole/assignRolePermissions` 等，沿用现有方法名）。
+- 服务：`Roles.tsx` 按 `USE_MOCK` 直接使用 `apiSystemService`（`app/src/services/api/system.ts`）或 `mockSystemService`（`app/src/services/mock/system.ts`）；沿用现有方法名（`searchRoles/createRole/updateRole/deleteRole/assignRolePermissions/getPermissions` 等）。
 - 权限上下文：`useAuth()`。
 
 ## 2. UI 设计
@@ -56,7 +56,7 @@
 ### 2.1 页面与原型
 
 - 原型文件：`docs/ui/v9_system.html`（角色管理视图）。
-- 视觉规范：同 `docs/design/ui/ChenguangAgentDesign.md`。
+- 视觉规范：沿用现有 `docs/ui/v9_system.html` 蓝色系样式体系（见 `ui-prototype-plan.md`；`ChenguangAgentDesign.md` 仅作辅助参考）。
 
 ### 2.2 页面结构
 
@@ -144,20 +144,21 @@ erDiagram
 | `user_roles` | `user_id` FK→`users.id` CASCADE；`role_id` FK→`roles.id` CASCADE；复合 PK | 删除角色/用户时清理 |
 
 - 关系加载：`Role.permissions` 为 `lazy="selectin"`。
-- 删除策略：`src/infra/database.py` 开启 SQLite `PRAGMA foreign_keys=ON` + `RoleService.delete_role` 显式删除关联（双保险）。
+- 删除策略：`src/infra/database.py` 开启 SQLite `PRAGMA foreign_keys=ON` + `RoleService.delete_role` 显式删除关联（双保险）；该实现与测试统一归属 `database-plan.md` Task 2。
 
 ## 4. 任务分解
 
-### Task 1: 角色接口挂载权限依赖并清理关联
+### Task 1: 角色接口挂载权限依赖
+
+> 删除角色时的 `user_roles` / `role_permissions` 关联清理由 `database-plan.md` Task 2 统一实现与测试（唯一归属），本任务不重复修改 `role/service.py`。
 
 **Files:**
 - Modify: `src/modules/role/api.py`
-- Modify: `src/modules/role/service.py`
 - Test: `test/test_rbac_authorization.py`
 
 **Interfaces:**
 - Consumes: `require_permission(code: str)`
-- Produces: 上述 7 个路由的依赖；`RoleService.delete_role(role_id: int) -> None` 清理 `user_roles`、`role_permissions`
+- Produces: 上述 7 个路由的权限依赖
 
 - [ ] **Step 1: 写失败测试**
 
@@ -167,34 +168,27 @@ async def test_role_read_only_cannot_mutate(client, role_reader_headers):
     assert (await client.post("/api/v1/roles", json={"code": "x", "name": "X"}, headers=role_reader_headers)).status_code == 403
     assert (await client.delete("/api/v1/roles/1", headers=role_reader_headers)).status_code == 403
     assert (await client.get("/api/v1/roles/", headers=role_reader_headers)).status_code == 200
-
-@pytest.mark.asyncio
-async def test_delete_role_cleans_associations(db_session):
-    # 创建角色并绑定权限/用户 → RoleService(db).delete_role(role.id)
-    # 断言 user_roles 与 role_permissions 中该 role_id 记录数为 0
-    ...
 ```
 
 - [ ] **Step 2: 运行测试确认失败**
 
-Run: `pytest test/test_rbac_authorization.py -k "role_read_only or delete_role_cleans" -v`
+Run: `pytest test/test_rbac_authorization.py -k role_read_only -v`
 Expected: FAIL。
 
 - [ ] **Step 3: 实现**
 
-- 按 1.1 挂载依赖。
-- `delete_role` 内先执行 `delete(user_roles).where(user_roles.c.role_id == role_id)` 与 `delete(role_permissions).where(role_permissions.c.role_id == role_id)`，再 `delete_by_id`；同事务提交。
+按 1.1 在角色 API 路由上挂载 `require_permission(...)` 依赖；不改 Service 删除逻辑（见 `database-plan.md` Task 2）。
 
 - [ ] **Step 4: 运行测试确认通过**
 
 Run: `pytest test/test_rbac_authorization.py -k "role_read_only or delete_role_cleans" -v`
-Expected: PASS。
+Expected: `role_read_only` PASS；`delete_role_cleans` 依赖 `database-plan.md` Task 2 完成后 PASS。
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/modules/role/api.py src/modules/role/service.py test/test_rbac_authorization.py
-git commit -m "rbac: 角色管理接口挂载权限并清理删除关联"
+git add src/modules/role/api.py test/test_rbac_authorization.py
+git commit -m "rbac: 角色管理接口挂载权限校验"
 ```
 
 ### Task 2: 角色管理页按钮权限控制
@@ -246,6 +240,6 @@ git commit -m "docs(ui): 角色管理原型补充权限演示"
 | AC | 覆盖任务 |
 |----|---------|
 | AC-10 | Task 1 |
-| AC-11 | Task 1 回归 |
+| AC-11 | `test-plan.md` Task 6（`test/test_rbac_regression.py`）角色回归 |
 | AC-13、AC-19 | Task 2、Task 3 |
-| AC-21 | Task 1 + `database-plan.md` Task 2 |
+| AC-21 | `database-plan.md` Task 2（角色删除关联清理唯一实现） |

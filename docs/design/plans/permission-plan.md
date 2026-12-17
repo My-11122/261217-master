@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 为权限管理后端接口挂载统一权限校验（`permission:*`），增加权限码格式与唯一性校验，确保删除权限时清理 `role_permissions` 关联，并按权限控制前端权限管理页按钮。
+**Goal:** 为权限管理后端接口挂载统一权限校验（`permission:*`），增加权限码格式与唯一性校验，验证删除权限时 `role_permissions` 关联已清理（实现见 `database-plan.md` Task 2），并按权限控制前端权限管理页按钮。
 
-**Architecture:** 后端 `src/modules/permission/api.py` 的 6 个接口通过 `Depends(require_permission("permission:*"))` 接入；`PermissionService` 在创建/更新时校验 `code` 格式（`^[a-z]+:[a-z]+$` 或通配符 `*` / `<resource>:*`）与唯一性；删除时显式清理 `role_permissions`；前端 `app/src/pages/system/Permissions.tsx` 控制创建/编辑/删除按钮，Mock 权限目录同步 51 码。
+**Architecture:** 后端 `src/modules/permission/api.py` 的 6 个接口通过 `Depends(require_permission("permission:*"))` 接入；`PermissionService` 在创建时校验 `code` 格式（`^[a-z]+:[a-z]+$` 或通配符 `*` / `<resource>:*`）与唯一性；删除时显式清理 `role_permissions` 的实现与测试统一归属 `database-plan.md` Task 2，本模块只做验证；前端 `app/src/pages/system/Permissions.tsx` 控制创建/编辑/删除按钮，Mock 权限目录同步 51 码。
 
 **Tech Stack:** FastAPI、SQLAlchemy 2.0 async、Pydantic v2、React 19 + TypeScript、pytest + pytest-asyncio。
 
@@ -23,7 +23,7 @@
 
 - 创建 `Agent:Create`（大写）、`agent_create`（下划线）、`agent:create:extra`（多余段）、空串：期望业务错误，不写入数据库。
 - 创建 `*`、`agent:*`：期望成功；创建 `agent:*:x`、`a1:b`：期望失败。
-- 更新权限 `code`：若保持原值不报重复；改为已存在码报业务错误；改为非法格式报业务错误。（现状 `PermissionUpdate` 可能不含 `code`，按现有 Schema 字段决定；若无 `code` 字段则仅对创建校验，更新校验 `code` 若存在。）
+- 更新权限：`PermissionUpdate` 仅含 `name`/`description`，不接收 `code`；更新接口只更新名称与描述，权限码不可修改。
 - 删除被角色绑定的权限：`role_permissions` 无残留。
 - 非超管仅有 `permission:read` 调用写接口：403。
 
@@ -42,26 +42,20 @@
 | PUT | `/permissions/{permission_id}` | `permission:update` |
 | DELETE | `/permissions/{permission_id}` | `permission:delete` |
 
-### 1.2 权限码校验函数
+### 1.2 权限码校验规则（仅规则说明，非实现代码）
 
 **文件：`src/modules/permission/service.py`**
 
-```python
-PERMISSION_CODE_PATTERN = re.compile(r"^[a-z]+:[a-z]+$")
-WILDCARD_PATTERN = re.compile(r"^[a-z]+:\*$")
-
-def is_valid_permission_code(code: str) -> bool:
-    """合法：*、<resource>:*、<resource>:<action>（全小写字母）。"""
-```
-
-- 创建：`PermissionService.create_permission(data)` 先校验格式，非法抛 `BizException(code=400, message="权限码格式非法，应为 资源:动作 格式")`；再校验 `get_by_code` 重复，重复抛 `BizException(code=30001, message="权限码已存在")`（保留现有码）。
-- 更新：若 `PermissionUpdate` 含 `code` 且变更，校验格式与唯一性；否则仅更新 `name`/`description`。
-- 删除：`delete_permission(permission_id)` 先 `delete(role_permissions).where(role_permissions.c.permission_id == permission_id)`，再 `delete_by_id`。
+- 校验函数签名：`is_valid_permission_code(code: str) -> bool`；合法值域 = `*` ∪ 匹配 `^[a-z]+:\*$` ∪ 匹配 `^[a-z]+:[a-z]+$`（全小写字母，英文冒号）。
+- 创建：`PermissionService.create_permission(data)` 先校验格式，非法抛 `BizException(code=ERR_PERM_CODE_INVALID, message="权限码格式非法，应为 资源:动作 格式")`；再校验 `get_by_code` 重复，重复抛 `BizException(code=30001, message="权限码已存在")`（保留现有码）。
+- 错误码约定：`ERR_PERM_CODE_INVALID = 30002` 需在 `src/core/exceptions.py` 中按现有命名风格（参照 `ERR_PERM_NOT_FOUND = 40003`）新增常量；`30001` 为仓库现状既有的“权限码已存在”业务码（见 `src/modules/permission/service.py`），保持不变。两者均为业务异常，按 5.x 契约返回 HTTP 200 + 业务码。
+- 更新：**本期 `code` 不可修改**（沿用现有 `PermissionUpdate` 仅含 `name`/`description`，前端编辑弹窗权限码输入框保持禁用）。PRD 5.2 第 7 条关于“创建/更新接口对 code 做格式校验”在本期中：创建接口校验格式与唯一性；更新接口不接收 `code`，因此不存在可被修改的非法 `code`。不新增 `code` 更新字段，也不做关联合并。
+- 删除：`delete_permission(permission_id)` 先按 `permission_id` 删除 `role_permissions` 中关联行，再 `delete_by_id`（实现与测试归属 `database-plan.md` Task 2）。
 
 ### 1.3 前端页面与服务
 
 - 页面：`app/src/pages/system/Permissions.tsx`（路由 `/system/permissions`，需 `permission:read`）。
-- 服务：`app/src/services/system.ts`（真实 API 已支持通用 CRUD，无新增接口）。
+- 服务：`Permissions.tsx` 按 `USE_MOCK` 直接使用 `apiSystemService`（`app/src/services/api/system.ts`）或 `mockSystemService`；真实 API 已支持通用 CRUD，无新增接口。
 - Mock：`app/src/services/mock/data/system.ts` 权限列表可同步为 51 码（不作为权限判定来源）。
 
 ## 2. UI 设计
@@ -69,7 +63,7 @@ def is_valid_permission_code(code: str) -> bool:
 ### 2.1 页面与原型
 
 - 原型：`docs/ui/v9_system.html`（权限管理视图）。
-- 视觉规范：`docs/design/ui/ChenguangAgentDesign.md`。
+- 视觉规范：沿用现有 `docs/ui/v9_system.html` 蓝色系样式体系（见 `ui-prototype-plan.md`；`ChenguangAgentDesign.md` 仅作辅助参考）。
 
 ### 2.2 页面结构
 
@@ -78,7 +72,7 @@ def is_valid_permission_code(code: str) -> bool:
 | 页头 | 标题“权限管理”、搜索框、按钮“创建权限” | 创建 `permission:create` |
 | 表格 | ID、权限码（等宽）、名称、描述、创建时间、操作 | 页面 `permission:read` |
 | 行操作 | “编辑”、“删除” | 编辑 `permission:update`；删除 `permission:delete` |
-| 创建/编辑弹窗 | 权限码、名称、描述；权限码下方灰色提示“格式：资源:动作，如 agent:create；支持 * 与 资源:*”；前端基础校验 + 展示后端业务错误 | 创建/编辑 |
+| 创建/编辑弹窗 | 权限码（创建可填；编辑模式禁用不可修改）、名称、描述；权限码下方灰色提示“格式：资源:动作，如 agent:create；支持 * 与 资源:*”；前端基础校验 + 展示后端业务错误 | 创建/编辑 |
 | 删除确认弹窗 | 红色确认按钮 | 删除 |
 
 - 权限码较长时表格列不换行溢出（等宽字体 + 省略号 tooltip）。
@@ -221,8 +215,8 @@ Expected: FAIL（非法码当前被写入）。
 
 - [ ] **Step 3: 实现校验**
 
-- `is_valid_permission_code` 接受 `*` 或 `WILDCARD_PATTERN` 或 `PERMISSION_CODE_PATTERN`。
-- `create_permission` 先格式校验再唯一校验；`update_permission` 若支持 `code` 变更则同样校验。
+- `is_valid_permission_code(code)` 按 1.2 合法值域判定（`*`、`<资源>:*`、`<资源>:<动作>`）。
+- `create_permission` 先格式校验再唯一校验；`update_permission` 不修改 `code`（`PermissionUpdate` 不含该字段），不新增字段。测试中 `admin_headers` 为超级管理员且不预建权限记录（见 `test-plan.md` 1.3），故创建 `agent:create` 不会与已有记录冲突。
 
 - [ ] **Step 4: 运行确认通过**
 
@@ -236,37 +230,15 @@ git add src/modules/permission/service.py test/test_rbac_authorization.py
 git commit -m "rbac: 权限码格式与唯一性校验"
 ```
 
-### Task 3: 删除权限清理关联（AC-21）
+### Task 3: 验证删除权限关联清理（AC-21；实现归属 `database-plan.md` Task 2）
 
-**Files:**
-- Modify: `src/modules/permission/service.py`
-- Test: `test/test_rbac_authorization.py`
+> 删除权限时清理 `role_permissions` 的实现与测试由 `database-plan.md` Task 2 统一完成（唯一归属），本任务不重复修改 `permission/service.py`，仅在模块验收时核对测试通过：
+> `test_delete_permission_cleans_role_permissions` 使用夹具 `bound_permission` 与 `admin_headers`，断言删除后按 `permission_id` 查询 `role_permissions` 为 0。
 
-**Interfaces:**
-- Produces: `PermissionService.delete_permission(permission_id: int) -> None` 清理 `role_permissions`
-
-- [ ] **Step 1: 写失败测试**
-
-```python
-@pytest.mark.asyncio
-async def test_delete_permission_cleans_role_permissions(client, admin_headers, db_session, bound_permission):
-    res = await client.delete(f"/api/v1/permissions/{bound_permission.id}", headers=admin_headers)
-    assert res.json()["code"] == 200
-    # 查询 role_permissions 不存在该 permission_id
-    assert await count_role_permissions_by_permission(db_session, bound_permission.id) == 0
-```
-
-- [ ] **Step 2: 运行确认失败 → 实现清理 → 通过**
+- [ ] **Step 1: 运行关联清理用例**
 
 Run: `pytest test/test_rbac_authorization.py -k delete_permission_cleans -v`
-Expected: 实现前 FAIL，实现后 PASS。
-
-- [ ] **Step 3: Commit**
-
-```bash
-git add src/modules/permission/service.py test/test_rbac_authorization.py
-git commit -m "rbac: 删除权限时清理角色权限关联"
-```
+Expected: PASS（在 `database-plan.md` Task 2 完成后）。
 
 ### Task 4: 前端权限管理页与 Mock 目录
 
@@ -315,6 +287,6 @@ git commit -m "docs(ui): 权限管理原型更新为51权限目录"
 | AC | 覆盖任务 |
 |----|---------|
 | AC-10 | Task 1 |
-| AC-11 | Task 1、Task 4 回归 |
+| AC-11 | `test-plan.md` Task 6（`test/test_rbac_regression.py`）权限管理回归 |
 | AC-13 | Task 4、Task 5 |
-| AC-21 | Task 2、Task 3 + `database-plan.md` Task 2 |
+| AC-21 | Task 2（权限码校验）+ `database-plan.md` Task 2（关联清理实现） |

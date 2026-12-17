@@ -35,7 +35,7 @@
 
 ### 1.1 依赖与匹配函数
 
-**文件：`src/core/deps.py`（或新建 `src/core/permissions.py` 后由 `deps.py` 重导出）**
+**文件：`src/core/permissions.py`（本次新建，后端唯一权威目录；`deps.py` 从该模块导入）**
 
 ```python
 def has_permission(user: User, code: str) -> bool: ...
@@ -79,13 +79,13 @@ PERMISSION_DEFS: list[tuple[str, str, str]]  # (code, name, description) 51 条
 
 ### 1.4 接口-权限映射核对
 
-`test/test_rbac_authorization.py` 中维护 `ROUTE_PERMISSION_MAP: dict[tuple[str, str], str]`，通过遍历 `app.routes` 断言 72 个受保护接口全部覆盖且无多余、权限码全部存在于 51 码目录。
+`test/test_rbac_authorization.py` 中维护 `EXPECTED_ROUTE_PERMISSION: dict[tuple[str, str], str]`（72 项），通过遍历 `app.routes` 断言 72 个受保护接口全部覆盖且无多余、权限码全部存在于 51 码目录。遍历时**排除**公开白名单（`/health`、`GET/POST /api/v1/captcha`、`POST /api/v1/auth/login`、`/docs`、`/redoc`、`/openapi.json`）与仅需登录接口（`GET /api/v1/auth/me`、`GET /api/v1/users/me`）；`app` 夹具使用 `from src.main import app`（模块级 app 已注册 `/health`，`create_app()` 不包含 `/health`）。
 
 ## 2. UI 设计
 
 ### 2.1 403 无权限页面
 
-- 路由组件 `Forbidden`（页面文案“抱歉，您没有权限访问该页面”，带“返回首页”按钮），视觉风格沿用 `docs/design/ui/ChenguangAgentDesign.md`（主色 `#2C3E50`、强调 `#EFA47F`、卡片圆角 4px）。
+- 路由组件 `Forbidden`（页面文案“抱歉，您没有权限访问该页面”，带“返回首页”按钮），视觉风格沿用现有 `docs/ui/v1_dashboard.html` 蓝色系样式体系（`--main-bg:#F1F5F9`、`--accent:#2563EB`、白色卡片圆角 8px）。
 - 静态原型：新增 `docs/ui/v10_forbidden.html`（HTML + CSS + 原生 JS），展示 403 图标/文案/返回按钮，供前端开发对照（见 `ui-prototype-plan.md`）。
 
 ### 2.2 前端权限可见性
@@ -234,7 +234,7 @@ git commit -m "rbac: 新增权限匹配函数与require_permission依赖"
 - Modify: `src/core/exceptions.py`（若尚未完成 401/403 状态码映射）
 
 **Interfaces:**
-- Consumes: `require_permission`、`README` 测试夹具
+- Consumes: `require_permission`、`test/conftest.py` 测试夹具（`client`、`agent_reader_headers` 等）
 - Produces: 403 HTTP 契约
 
 - [ ] **Step 1: 写失败测试（AC-6、AC-7）**
@@ -284,7 +284,7 @@ git commit -m "test: 补充403授权契约用例"
 
 ```python
 @pytest.mark.asyncio
-async def test_wildcard_permission_allows_matching_resource(client, wildcard_headers):
+async def test_wildcard_permission_allows_matching_resource(client, agent_wildcard_headers):
     # 测试角色拥有 agent:*；POST /agents/{id}/publish 放行；POST /users 仍 403
     ...
 
@@ -313,26 +313,35 @@ git commit -m "test: 补充通配符与超级管理员授权用例"
 - Create/Modify: `test/conftest.py`（测试夹具，见 `test-plan.md`）
 
 **Interfaces:**
-- Consumes: `create_app()`、`app.routes`
-- Produces: `ROUTE_PERMISSION_MAP: dict[tuple[str, str], str]`（72 项）与遍历断言
+- Consumes: `from src.main import app`、`app.routes`（测试 app 使用模块级 app，覆盖依赖；不重新调用 `create_app()`）
+- Produces: `EXPECTED_ROUTE_PERMISSION: dict[tuple[str, str], str]`（72 项）与遍历断言
 
 - [ ] **Step 1: 写测试**
 
 ```python
+LOGIN_ONLY = {("GET", "/api/v1/auth/me"), ("GET", "/api/v1/users/me")}
+
 EXPECTED_ROUTE_PERMISSION: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/users/search"): "user:read",
     # ... 共 72 项，逐条对应 PRD 6.2.1
 }
 
 def test_all_protected_routes_have_permission_mapping(app):
-    actual = { ... }  # 遍历 app.routes，收集 /api/v1 下非白名单路由
+    actual = { ... }  # 遍历 app.routes，收集 /api/v1 下不属于公开白名单/LOGIN_ONLY 的路由
     assert actual == EXPECTED_ROUTE_PERMISSION
 
 @pytest.mark.asyncio
 async def test_no_permission_user_gets_403_on_every_protected_route(client, no_permission_headers):
     for (method, path), _ in EXPECTED_ROUTE_PERMISSION.items():
+        assert (method, path) not in LOGIN_ONLY
         res = await client.request(method, path.replace("{user_id}", "1")..., headers=no_permission_headers)
         assert res.status_code == 403
+
+@pytest.mark.asyncio
+async def test_no_token_gets_401_on_protected_and_login_only_route(client):
+    for (method, path) in list(EXPECTED_ROUTE_PERMISSION) + list(LOGIN_ONLY):
+        res = await client.request(method, path.replace("{user_id}", "1")..., headers={})
+        assert res.status_code == 401
 ```
 
 - [ ] **Step 2: 运行测试确认覆盖缺口**
@@ -356,27 +365,17 @@ git add test/test_rbac_authorization.py
 git commit -m "test: 核对72个受保护接口权限映射"
 ```
 
-### Task 5: 403 / 通配符前端提示约定
+### Task 5: 403 前端提示验证（实现归属 `frontend-permission-plan.md` Task 3、Task 6）
 
-**Files:**
-- Modify: `app/src/services/api/client.ts`（见 `auth-plan.md` Task 5）
-- Modify: `app/src/pages/Forbidden.tsx`（见 `frontend-permission-plan.md`）
+本任务不单独改动或提交文件：`Forbidden.tsx` 由 `frontend-permission-plan.md` Task 3 创建，`api/client.ts` 的 403/401 处理由该计划 Task 6 实现。本任务只做验证：
 
-**Interfaces:**
 - Consumes: HTTP 403 响应体 `{code:403, message:"无权限执行此操作"}`
-- Produces: 403 不跳转登录并提示“无权限执行此操作”
+- Produces: 验证结论（403 不跳转登录并提示“无权限执行此操作”）
 
-- [ ] **Step 1: 前端 403 处理断言（人工/构建验证）**
+- [ ] **Step 1: 前端 403 处理验证（人工/构建验证）**
 
 Run: `cd app && npm run build && npm run lint`
-Expected: PASS。
-
-- [ ] **Step 2: Commit**
-
-```bash
-git add app/src/services/api/client.ts app/src/pages/Forbidden.tsx
-git commit -m "frontend: 403响应提示无权限且不跳转登录"
-```
+Expected: PASS；并按 `frontend-permission-plan.md` 人工清单核对 403 不跳转、不清理 token。
 
 ## 5. 验收对照
 

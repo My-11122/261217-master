@@ -36,7 +36,7 @@
 - 后端：Python 3.13 + FastAPI + SQLAlchemy 2.0（async）+ Pydantic v2；分层 API → Service → Repository。
 - 数据库：本地默认 SQLite（`chenguang.db`），可选 MySQL；V2 不新增/修改表字段。
 - 缓存/存储：fakeredis/Redis（验证码）、MinIO（知识库文档）。
-- UI 原型：`docs/ui/*.html` 静态页面（HTML + CSS + 原生 JavaScript），设计规范 `docs/design/ui/ChenguangAgentDesign.md`。
+- UI 原型：`docs/ui/*.html` 静态页面（HTML + CSS + 原生 JavaScript）；视觉基线以现有 `docs/ui/v1_dashboard.html` 的样式体系（蓝色系令牌，见 `ui-prototype-plan.md`）为准，`docs/design/ui/ChenguangAgentDesign.md` 仅作辅助参考且为既有未跟踪文件，不在本次提交范围。
 
 ## 全局实施约定
 
@@ -45,13 +45,17 @@
 - 403：`{"code": 403, "message": "无权限执行此操作", "data": null}`（HTTP 403）。
 - 其它业务异常保持 HTTP 200 + 业务码。
 - 日志不得输出完整 token、密码、验证码明文。
-- 提交规范：单行中文摘要；分支 `Feat_xxx`。
-- 计划书只描述设计、接口签名、测试断言与任务步骤，不包含功能实现代码。
+- 后端权限目录唯一来源：`src/core/permissions.py`（`PERMISSION_DEFS`、`ALL_PERMISSION_CODES`、`BUSINESS_PERMISSION_CODES`、`DEFAULT_ROLE_CODES`）；`init_data.py` 直接导入，不得另行维护副本。
+- 提交规范：实际提交前须由用户指定 commit 消息，并逐文件 `git add <路径>`（禁止 `git add -A` / `git add .` / 整目录 add）；计划书任务中的 commit 消息为建议摘要，实施时以用户指定消息为准。
+- 计划书只描述设计、接口签名、规则说明、测试断言与任务步骤，不包含可直接粘贴的功能实现代码（文中代码块均为签名或示意）。
+- UI 原型色板以现有 `docs/ui/v1_dashboard.html` 的蓝色系样式变量为准（`#0F172A` 侧边栏、`#2563EB` 强调色、`#F1F5F9` 背景、圆角 8/6/4px），不按 `ChenguangAgentDesign.md` 推倒重做。
 
-## 推荐实施顺序
+## 推荐实施顺序（按依赖）
 
-1. `database-plan.md`（外键/关联清理基础）→ `auth-plan.md` → `authorization-plan.md`
-2. `data-sync-plan.md`（权限目录与默认角色数据）
-3. 各业务/系统模块计划（user → role → permission → provider → model → prompt → knowledge → tool → agent）
-4. `frontend-permission-plan.md` → 模块前端页面与 `ui-prototype-plan.md`
-5. `test-plan.md` 全量验收
+0. `test-plan.md` Task 1（`test/conftest.py` 夹具）与 `database-plan.md` Task 2（SQLite 外键/权限与角色删除关联清理的唯一实现任务）
+1. `frontend-permission-plan.md` Task 1～6（权限常量、`AuthContext`、403 页面、`PermissionGuard`、路由守卫、菜单过滤、`apiClient` 401/403；其中 Task 2 的认证服务/Login 对接与 Task 6 的 client.ts 是认证与授权前端提示的唯一实现位置）
+2. `auth-plan.md`（其中 Task 5 为对接说明，不再单独改动文件）→ `authorization-plan.md`（Task 5 为前端 403 验证，不再单独改动文件）
+3. `data-sync-plan.md`（权限目录与默认角色数据）
+4. 各业务/系统模块计划（user → role → permission → provider → model → prompt → knowledge → tool → agent）；其中角色/权限删除关联清理由 `database-plan.md` Task 2 统一实现，模块计划只做验证
+5. 模块前端页面任务（依赖 `frontend-permission-plan.md` Task 1～6）与 `ui-prototype-plan.md`
+6. `test-plan.md` 全量验收（AC-11 回归、前端构建/lint、人工清单）

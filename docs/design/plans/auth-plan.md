@@ -66,7 +66,7 @@ POST /api/v1/auth/login
 - `app/src/services/api/client.ts`：HTTP 401 时清 `access_token`、`localStorage.user`、重置内存权限状态并跳 `/login`；HTTP 403 不清 token 不跳转，抛出“无权限执行此操作”。
 - `app/src/services/api/auth.ts`：新增 `getCurrentUser(): Promise<CurrentUser>` 调用 `GET /auth/me`（带 Bearer token）；`logout()` 清除 token 与 `user`。
 - `app/src/services/mock/auth.ts`：`getCurrentUser()` 返回 `is_superuser: true`、`roles: [{id:1, code:"admin", name:"管理员"}]`、51 个新权限码；`login` 写入的 `localStorage.user` 补齐 `is_superuser: true`。
-- `app/src/contexts/AuthContext.tsx`（见 `frontend-permission-plan.md`）：登录后与刷新时调用 `getCurrentUser()`，401 清理并跳转。
+- `app/src/contexts/AuthContext.tsx`（见 `frontend-permission-plan.md`）：`AuthProvider` 置于 `BrowserRouter` 内并包裹整个 `Routes`，因此 `AuthGuard`、`PermissionGuard` 均可调用 `useAuth()`；登录后与刷新时调用 `getCurrentUser()`，401 清理并跳转；`Login.tsx` 登录成功后调用 `useAuth().reload()` 再 `navigate('/')`。
 
 ## 2. UI 设计
 
@@ -74,9 +74,9 @@ POST /api/v1/auth/login
 
 | 页面 | 路由 | 原型文件 | 认证交互 |
 |------|------|---------|---------|
-| 登录页 | `/login` | `docs/ui/v1_dashboard.html`（登录态参考 `app/src/pages/Login.tsx`） | 验证码 + 用户名 + 密码；登录成功跳 `/` |
-| 个人中心 | `/profile` | `docs/ui/v1_dashboard.html` | 仅需登录 |
-| 403 无权限页 | — | 新增于 `docs/ui/v9_system.html` 或独立 `docs/ui/v10_forbidden.html`（见 `ui-prototype-plan.md`） | 见 `frontend-permission-plan.md` |
+| 登录页 | `/login` | `docs/ui/v0_login.html`（新增，见 `ui-prototype-plan.md` Task 0；现有组件 `app/src/pages/Login.tsx`） | 验证码 + 用户名 + 密码；登录成功跳 `/` |
+| 个人中心 | `/profile` | 暂无独立原型，沿用 `docs/ui/v1_dashboard.html` 的布局与样式 | 仅需登录 |
+| 403 无权限页 | — | `docs/ui/v10_forbidden.html`（见 `ui-prototype-plan.md` Task 1） | 见 `frontend-permission-plan.md` |
 
 ### 2.2 登录页交互（静态原型交付约定）
 
@@ -204,14 +204,15 @@ async def test_expired_or_forged_token_returns_401(client):
 @pytest.mark.asyncio
 async def test_inactive_user_token_returns_401(client, inactive_user):
     token = encode_jwt({"sub": str(inactive_user.id)})
-    res = await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"})
+    res = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {token}"})
     assert res.status_code == 401
+    assert res.json()["code"] == 401
 ```
 
 - [ ] **Step 2: 运行测试确认失败**
 
 Run: `pytest test/test_rbac_auth.py -k "without_token or expired_or_forged or inactive" -v`
-Expected: FAIL（缺少头返回 403/`detail` 或业务 200）。
+Expected: FAIL（当前缺少 Authorization 头由 `OAuth2PasswordBearer` 返回 HTTP 401 + `{"detail":"Not authenticated"}`，不符合统一契约；过期/伪造 token 与禁用用户返回 HTTP 200 + 业务码 401）。
 
 - [ ] **Step 3: 实现契约**
 
@@ -335,19 +336,28 @@ git commit -m "test: 补充认证白名单与users/me用例"
 - Consumes: 无
 - Produces: 登录/校验/验证码流程日志不包含 token、密码、验证码明文
 
-- [ ] **Step 1: 写测试（捕获 loguru/print 输出）**
+- [ ] **Step 1: 写测试（同时捕获 loguru sink 与 stdout/stderr，并实际走登录/验证码/token 校验流程）**
 
 ```python
-def test_no_sensitive_plaintext_in_logs(capsys):
-    token = encode_jwt({"sub": "1"})
+@pytest.mark.asyncio
+async def test_no_sensitive_plaintext_in_logs(client, redis_client, admin_user, capsys, monkeypatch):
+    # 挂载临时 loguru sink 收集日志；预置 captcha:test-key=SECRETCODE
+    # 1) POST /auth/login（含密码 123456 与验证码 SECRETCODE）→ 取 token、记录密码/验证码/token
+    # 2) GET /users/me 携带该 token 触发 verify_jwt/get_current_user
+    # 3) 验证码生成：monkeypatch 生成函数固定返回 "ZXCV"（或 create_captcha 后从 redis 读取 captcha:{key} 的值作为断言目标），
+    #    调用 create_captcha 并对该明文执行 verify_captcha
     captured = capsys.readouterr()
-    assert token not in captured.out
+    logs = sink_messages + captured.out + captured.err
+    for secret in (token, "123456", "SECRETCODE", generated_code):
+        assert secret not in "\n".join(logs)
 ```
+
+- 说明：`CaptchaService.create_captcha()` 正常只返回 `key`/`image`，测试中通过 monkeypatch 生成函数固定验证码，或直接读取 fakeredis 中 `captcha:{key}` 的值作为 `generated_code`。
 
 - [ ] **Step 2: 运行测试确认失败**
 
 Run: `pytest test/test_rbac_auth.py -k sensitive_plaintext -v`
-Expected: FAIL（存在 `print` 明文输出）。
+Expected: FAIL（`jwt_utils.py`、`captcha/service.py` 的 `print` 写入 stdout，`auth/service.py` 的 `logger.info` 经 loguru sink 输出明文）。
 
 - [ ] **Step 3: 移除明文输出**
 
@@ -368,45 +378,13 @@ git add src/utils/jwt_utils.py src/modules/auth/service.py src/modules/captcha/s
 git commit -m "auth: 清理token与验证码明文日志"
 ```
 
-### Task 5: 前端登录态与 `/auth/me` 对接
+### Task 5: 前端登录态与 `/auth/me` 对接（实现归属 `frontend-permission-plan.md`）
 
-**Files:**
-- Modify: `app/src/services/api/auth.ts`
-- Modify: `app/src/services/mock/auth.ts`
-- Modify: `app/src/services/auth.ts`
-- Modify: `app/src/services/api/client.ts`
-- Modify: `app/src/contexts/AuthContext.tsx`（由 `frontend-permission-plan.md` 创建）
-
-**Interfaces:**
-- Consumes: `GET /api/v1/auth/me`
-- Produces: `authService.getCurrentUser(): Promise<CurrentUser>`；`authService.logout()` 清理 `access_token`、`user` 与内存权限状态
-
-- [ ] **Step 1: 类型定义**
-
-`app/src/services/types/auth.ts` 定义 `CurrentUser { id: number; username: string; email: string; is_active: boolean; is_superuser: boolean; roles: {id:number;code:string;name:string}[]; permissions: string[] }`。
-
-- [ ] **Step 2: 实现 API 与 Mock 服务**
-
-- `api/auth.ts`：`getCurrentUser` 使用带 Bearer token 的请求调用 `/auth/me`；`logout` 清理 `localStorage.user`。
-- `mock/auth.ts`：`getCurrentUser` 返回超级管理员 + 51 权限码；`login` 写入 `is_superuser: true`。
-- `auth.ts` 汇总导出并补类型导出。
-
-- [ ] **Step 3: client.ts 401/403 处理**
-
-- 401：删除 `access_token`、`localStorage.user`，触发 `window.dispatchEvent(new Event('auth:expired'))` 并跳转 `/login`。
-- 403：解析响应 `message`，抛出 `new Error('无权限执行此操作')`，不清理 token、不跳转。
-
-- [ ] **Step 4: 验证**
-
-Run: `cd app && npm run build`
-Expected: 构建通过（严格模式无类型错误）。
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add app/src/services app/src/contexts
-git commit -m "frontend: 对接auth/me与401/403契约"
-```
+本任务不单独改动或提交文件，避免与 `frontend-permission-plan.md` 重复归属：
+- `frontend-permission-plan.md` Task 1 创建 `app/src/services/types/auth.ts`（`CurrentUser`、`RoleBrief`）与 `app/src/constants/permissions.ts`。
+- `frontend-permission-plan.md` Task 2 创建 `app/src/contexts/AuthContext.tsx`，修改 `app/src/components/AuthGuard.tsx`、`app/src/services/auth.ts`、`api/auth.ts`、`mock/auth.ts` 与 `app/src/pages/Login.tsx`（登录成功后 `reload()` 并 `navigate('/')`）。
+- `frontend-permission-plan.md` Task 6 负责 `app/src/services/api/client.ts` 的 401（清 `access_token`、`localStorage.user`，派发 `auth:expired`，跳 `/login`）与 403（抛“无权限执行此操作”，不跳转）。
+- 本任务验收：`cd app && npm run build && npm run lint` 通过，且按 `frontend-permission-plan.md` AC-14/AC-15 手工清单核对。
 
 ## 5. 验收对照
 
@@ -415,6 +393,6 @@ git commit -m "frontend: 对接auth/me与401/403契约"
 | AC-1、AC-2、AC-3 | Task 1 |
 | AC-4 | Task 3 |
 | AC-5 | Task 2 |
-| AC-14、AC-15 | Task 5 + `frontend-permission-plan.md` |
+| AC-14、AC-15 | `frontend-permission-plan.md` Task 2、Task 6（本计划 Task 5 为对接约定） |
 | AC-22 | Task 4 |
 | AC-18 | `test-plan.md`（修复 `test_my_token`、跳过 `test_file_uploader`） |

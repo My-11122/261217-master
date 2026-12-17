@@ -43,7 +43,8 @@
 | GET | `/prompts/{prompt_id}/versions` | `prompt:read` |
 | POST | `/prompts/{prompt_id}/rollback` | `prompt:rollback` |
 
-- 路由顺序保持 `GET /{prompt_id}` 与 `/{prompt_id}/versions`、`/{prompt_id}/publish`、`/{prompt_id}/rollback` 现有定义；`POST /prompts/{id}/publish` 参数 schema 保持现有（如 `PromptPublish`/`changelog`）。
+- 路由顺序保持 `GET /{prompt_id}` 与 `/{prompt_id}/versions`、`/{prompt_id}/publish`、`/{prompt_id}/rollback` 现有定义；`POST /prompts/{id}/publish` 请求体为 `PublishRequest{changelog: str}`，`POST /prompts/{id}/rollback` 请求体为 `RollbackRequest{version_id: int}`。
+- 既有缺陷修复（由本计划 Task 2 完成）：前端 `app/src/services/api/prompt.ts` 的 `rollbackPrompt(id, version)` 目前发送 `{ version }` 字段，而后端 `RollbackRequest` 要求 `version_id: int`；Task 2 将方法签名改为 `rollbackPrompt(id: number, versionId: number)` 并发送 `{ version_id: versionId }`，`Versions.tsx` 传入 `versionId`（现有 `handleRollback(version, versionId)` 已持有 id），Mock 服务同步调整。权限校验测试使用合法的 `{"version_id": 1}`，回归测试从版本列表取真实 id。
 
 ### 1.2 前端页面与服务
 
@@ -54,14 +55,14 @@
 | `/prompts/:id/edit` | `pages/prompt/Create.tsx` | `prompt:update && prompt:read` |
 | `/prompts/:id/versions` | `pages/prompt/Versions.tsx` | `prompt:read` |
 
-- 服务：`app/src/services/prompt.ts`（现有 `listPrompts/getPrompt/createPrompt/updatePrompt/deletePrompt/publishPrompt/rollbackPrompt/getPromptVersions` 等）。
+- 服务：`app/src/services/prompt.ts`（现有 `getPrompts/getPrompt/createPrompt/updatePrompt/deletePrompt/publishPrompt/rollbackPrompt/getPromptVersions` 等，名称以 `app/src/services/api/prompt.ts` 为准）。
 
 ## 2. UI 设计
 
 ### 2.1 页面与原型
 
 - 原型：`docs/ui/v4_prompts.html`。
-- 视觉规范：`docs/design/ui/ChenguangAgentDesign.md`。
+- 视觉规范：沿用现有 `docs/ui/v4_prompts.html` 蓝色系样式体系（见 `ui-prototype-plan.md`；`ChenguangAgentDesign.md` 仅作辅助参考）。
 
 ### 2.2 页面结构与按钮
 
@@ -69,9 +70,9 @@
 |------|------|------|
 | Prompt 列表 | 搜索框、分类筛选、统计卡片 | 页面 `prompt:read` |
 | Prompt 列表 | “创建 Prompt”按钮 | `prompt:create` |
-| Prompt 列表/行操作 | “编辑”、“删除”；版本入口 | 编辑 `prompt:update && prompt:read`；删除 `prompt:delete` |
-| 创建/编辑页 | 名称、描述、分类、标签、内容、变量定义；编辑模式回填详情；保存调用创建或更新 | 路由权限组合 |
-| 版本页 | 版本列表、当前版本标记、发布新版本（带变更说明）、回滚到指定版本 | 发布 `prompt:publish`；回滚 `prompt:rollback`（页面访问 `prompt:read`） |
+| Prompt 列表/行操作 | “编辑”、“删除”；版本入口；草稿行“发布”按钮（现有 `List.tsx`） | 编辑 `prompt:update && prompt:read`；删除 `prompt:delete`；发布 `prompt:publish` |
+| 创建/编辑页 | 名称、描述、分类、标签、内容、变量定义；编辑模式回填详情；保存调用创建或更新；页头“发布”按钮及确认弹窗（现有 `Create.tsx`） | 路由权限组合；发布按钮 `prompt:publish` |
+| 版本页（现有 `Versions.tsx`） | 版本列表、当前版本标记、回滚到指定版本；本期不新增发布入口 | 回滚 `prompt:rollback`（页面访问 `prompt:read`） |
 
 - 无权限按钮不渲染；操作成功后刷新/Toast；失败展示后端 `message`。
 
@@ -183,8 +184,8 @@ erDiagram
 @pytest.mark.asyncio
 async def test_prompt_read_only_cannot_mutate_publish_rollback(client, prompt_reader_headers):
     assert (await client.post("/api/v1/prompts", json={"name": "p", "content": "hi"}, headers=prompt_reader_headers)).status_code == 403
-    assert (await client.post("/api/v1/prompts/1/publish", json={}, headers=prompt_reader_headers)).status_code == 403
-    assert (await client.post("/api/v1/prompts/1/rollback", json={"version": "v1.0"}, headers=prompt_reader_headers)).status_code == 403
+    assert (await client.post("/api/v1/prompts/1/publish", json={"changelog": "v2"}, headers=prompt_reader_headers)).status_code == 403
+    assert (await client.post("/api/v1/prompts/1/rollback", json={"version_id": 1}, headers=prompt_reader_headers)).status_code == 403
     assert (await client.get("/api/v1/prompts/1/versions", headers=prompt_reader_headers)).status_code == 200
 ```
 
@@ -212,16 +213,20 @@ git commit -m "rbac: Prompt管理接口挂载权限校验"
 - Modify: `app/src/pages/prompt/List.tsx`
 - Modify: `app/src/pages/prompt/Create.tsx`
 - Modify: `app/src/pages/prompt/Versions.tsx`
+- Modify: `app/src/services/api/prompt.ts`（回滚请求体改为 `version_id`）
+- Modify: `app/src/services/mock/prompt.ts`（同步回滚方法签名）
 
 **Interfaces:**
 - Consumes: `useAuth().hasPermission`
-- Produces: 路由与按钮权限符合 2.2
+- Produces: 路由与按钮权限符合 2.2；`promptService.rollbackPrompt(id: number, versionId: number): Promise<PromptRead>` 调用 `/prompts/{id}/rollback` 发送 `{"version_id": versionId}`
 
 - [ ] **Step 1: 实现**
 
 - 路由：`/prompts/create` 包裹 `prompt:create`；`/prompts/:id/edit` 包裹 `prompt:update && prompt:read`。
-- 列表按钮：创建 `prompt:create`；编辑 `prompt:update && prompt:read`；删除 `prompt:delete`。
-- 版本页：发布按钮 `prompt:publish`；回滚按钮 `prompt:rollback`。
+- 列表按钮：创建 `prompt:create`；编辑 `prompt:update && prompt:read`；删除 `prompt:delete`；草稿行“发布”按钮 `prompt:publish`（现有 `List.tsx`）。
+- 创建/编辑页：页头“发布”按钮及确认弹窗 `prompt:publish`（现有 `Create.tsx`）。
+- 版本页（`Versions.tsx`）：仅回滚按钮 `prompt:rollback`；本期不新增发布入口；`handleRollback(version, versionId)` 调用 `rollbackPrompt(Number(id), versionId)`。
+- 回滚接口字段修复：`api/prompt.ts` 的 `rollbackPrompt(id: number, versionId: number)` 发送 `{ version_id: versionId }`；`mock/prompt.ts` 的 `rollbackPrompt` 同步改为接收 `versionId: number`（按 id 查找版本或兼容原行为）。
 
 - [ ] **Step 2: 验证**
 
@@ -231,8 +236,8 @@ Expected: PASS。
 - [ ] **Step 3: Commit**
 
 ```bash
-git add app/src/App.tsx app/src/pages/prompt
-git commit -m "frontend: Prompt管理路由与按钮接入权限控制"
+git add app/src/App.tsx app/src/pages/prompt/List.tsx app/src/pages/prompt/Create.tsx app/src/pages/prompt/Versions.tsx app/src/services/api/prompt.ts app/src/services/mock/prompt.ts
+git commit -m "frontend: Prompt管理路由与按钮接入权限控制并修复回滚请求字段"
 ```
 
 ### Task 3: 原型同步
@@ -260,4 +265,4 @@ git commit -m "docs(ui): Prompt原型补充按钮权限演示"
 |----|---------|
 | AC-10 | Task 1 |
 | AC-13 | Task 2、Task 3 |
-| AC-11 | Task 1 回归 |
+| AC-11 | `test-plan.md` Task 6（`test/test_rbac_regression.py`）Prompt 回归 |

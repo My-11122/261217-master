@@ -25,7 +25,7 @@
 
 - 权限接口尚未返回时直接访问 `/agents`：期望显示加载态而非 403，加载完成后按权限渲染。
 - 同一浏览器从管理员退出并登录无权限账号：期望前一账号的权限状态已清空，无残留菜单/按钮。
-- 仅有 `provider:read` 的用户：期望侧边栏“模型管理”不显示，但“供应商管理”入口可见，点击不被 403。
+- 仅有 `provider:read` 的用户：期望“模型管理”分组标题显示（分组在任一子项可见时显示），分组内仅渲染“供应商管理”入口（`/models/providers`），点击不被 403；“模型列表”（`/models`）入口不显示。
 - `/models/providers` 与 `/models/:id`、`/agents/create` 与 `/agents/:id` 等前缀重叠路由：期望具体静态路径优先匹配对应的权限规则。
 - 仅 `model:create` 无 `provider:read`：期望 `/models/create` 显示 403；“创建模型”按钮隐藏。
 - 只有 `agent:start` 无 `agent:stop`：期望停止态 Agent 显示启动按钮，运行态隐藏停止按钮。
@@ -39,34 +39,28 @@
 
 | 文件 | 职责 |
 |------|------|
-| `app/src/constants/permissions.ts`（新建） | `PERMISSIONS` 常量（51 码）、`PermissionCode` 类型、`hasPermissionCodes(user, required: string[]): boolean` |
+| `app/src/constants/permissions.ts`（新建） | `PERMISSIONS` 常量（51 码）、`PermissionCode` 类型、`checkPermission(user: CurrentUser \| null, code: string): boolean`（供 `AuthContext` 内部使用；组件只通过 `useAuth().hasPermission` 判定） |
 | `app/src/contexts/AuthContext.tsx`（新建） | `AuthProvider`、`useAuth()`：`{ user, loading, hasPermission(code: string): boolean, hasAllPermissions(codes: string[]): boolean, reload(), logout() }` |
 | `app/src/components/PermissionGuard.tsx`（新建） | props `{ permissions: string[]; children: ReactNode }`；loading 时展示加载态，不满足渲染 `Forbidden` |
 | `app/src/pages/Forbidden.tsx`（新建） | 403 页面组件，文案“抱歉，您没有权限访问该页面”+ 返回首页按钮 |
 | `app/src/layouts/DashboardLayout.tsx`（修改） | 菜单按权限过滤；模型管理分组新增供应商管理子入口；分组可见性规则 |
-| `app/src/App.tsx`（修改） | 在 `AuthGuard` 内包裹 `AuthProvider`；为 6.4.1 路由配置 `PermissionGuard` |
+| `app/src/App.tsx`（修改） | 在 `BrowserRouter` 内、`AuthGuard` 外层包裹 `AuthProvider`；为 6.4.1 路由配置 `PermissionGuard` |
 | `app/src/services/types/auth.ts`（新建） | `CurrentUser`、`RoleBrief` 类型 |
 | `app/src/services/api/auth.ts`、`mock/auth.ts`、`auth.ts`（修改） | 对接 `/auth/me`、Mock 超级管理员、登录写入 `is_superuser` |
 | `app/src/services/api/client.ts`（修改） | 401/403 契约；401 派发 `auth:expired` 事件清理状态 |
 | `app/src/components/AuthGuard.tsx`（修改） | 保留 token 判断；`AuthProvider` 内处理加载态与登录态失效 |
 
-### 1.2 权限判定实现
+### 1.2 权限判定规则（规则示意，非实现代码）
 
-```ts
-// constants/permissions.ts
-export const PERMISSIONS = { USER_READ: 'user:read', /* ... 51 个 */ } as const
-export type PermissionCode = typeof PERMISSIONS[keyof typeof PERMISSIONS]
-
-// AuthContext
-function hasPermission(user: CurrentUser | null, code: string): boolean {
-  if (!user) return false
-  if (user.is_superuser) return true
-  const set = new Set(user.permissions)
-  if (set.has(code)) return true
-  const [resource] = code.split(':')
-  return set.has(`${resource}:*`) || set.has('*')
-}
-```
+- 常量（`app/src/constants/permissions.ts`）：`PERMISSIONS` 对象集中定义 51 个权限码（键为 `USER_READ` 这类大写下划线名称，值为 `user:read` 这类字符串），导出类型 `PermissionCode`。
+- 判定函数签名：`checkPermission(user: CurrentUser | null, code: string): boolean`，规则顺序与后端 5.3 一致：
+  1. `user` 为空 → `false`；
+  2. `user.is_superuser === true` → `true`；
+  3. `user.permissions` 精确包含 `code` → `true`；
+  4. `user.permissions` 包含 `<资源>:*`（资源取 `code` 冒号前段）→ `true`；
+  5. `user.permissions` 包含 `*` → `true`；
+  6. 否则 `false`。
+- `AuthContext.hasPermission(code)` 委托 `checkPermission(user, code)`；`hasAllPermissions(codes)` 为 `codes.every(hasPermission)`。
 
 ### 1.3 路由权限映射（6.4.1，具体路径优先）
 
@@ -102,8 +96,9 @@ function hasPermission(user: CurrentUser | null, code: string): boolean {
 |--------|------|---------|
 | 工作台 | `/` | 仅登录 |
 | Agent管理 | `/agents` | `agent:read` |
-| 模型管理 | `/models` | `model:read`（分组：子项“模型列表” `/models` + “供应商管理” `/models/providers`） |
-| 供应商管理 | `/models/providers` | `provider:read` |
+| 模型管理（分组标题） | — | `model:read \|\| provider:read`（分组在任一子项可见时显示） |
+| 模型管理 → 模型列表 | `/models` | `model:read` |
+| 模型管理 → 供应商管理 | `/models/providers` | `provider:read` |
 | Prompt管理 | `/prompts` | `prompt:read` |
 | 知识库 | `/knowledge` | `knowledge:read` |
 | 工具管理 | `/tools` | `tool:read` |
@@ -118,17 +113,19 @@ function hasPermission(user: CurrentUser | null, code: string): boolean {
 ### 1.5 401/403 与状态清理
 
 - `client.ts`：
-  - 401：`tokenStorage.remove()`、`localStorage.removeItem('user')`、`window.dispatchEvent(new Event('auth:expired'))`、`window.location.href = '/login'`；抛出 `new Error('Unauthorized')`。
+  - 401：按固定顺序执行——① `tokenStorage.remove()`、`localStorage.removeItem('user')`（持久化层清理，先做，保证硬跳转前已清干净）；② `window.dispatchEvent(new Event('auth:expired'))` 通知 `AuthContext` 清空内存状态；③ `window.location.href = '/login'` 跳转（整页刷新，内存态随之重置）；④ 抛出 `new Error('Unauthorized')`。顺序不可调整：先清理再跳转，避免“跳转后被监听器覆盖”的歧义。
   - 403：读取响应体 `message`（默认“无权限执行此操作”），抛出该 Error，不清理 token、不跳转。
-- `AuthContext` 监听 `auth:expired` 事件，将内存 `user` 置空；`logout()` 清空 token/user/内存状态；`login` 成功后重新加载 `getCurrentUser()`。
+- `AuthContext` 监听 `auth:expired` 事件，将内存 `user` 置空；`logout()` 清空 token/user/内存状态；`login` 成功后调用 `reload()` 重新加载 `getCurrentUser()`。
+- `AuthProvider` 挂载位置：在 `App.tsx` 的 `<BrowserRouter>` 内包裹整个 `<Routes>`（即 `<BrowserRouter><AuthProvider><Routes>…</Routes></AuthProvider></BrowserRouter>`），使 `Login`、`AuthGuard`、`PermissionGuard` 与 `DashboardLayout` 均能调用 `useAuth()`。
 - `AuthProvider` 挂载时若存在 token，调用 `authService.getCurrentUser()`；401 走清理跳转；成功后写入状态；无 token 则 `loading=false`、`user=null`。
+- `DashboardLayout` 用户下拉“退出登录”改为调用 `useAuth().logout()`（而不是直接 `authService.logout()`），确保切换账号前清空内存权限状态（FR-4.8）。
 
 ## 2. UI 设计
 
 ### 2.1 403 无权限页面（静态原型）
 
 - 文件：`docs/ui/v10_forbidden.html`（与 `ui-prototype-plan.md` Task 1 对应），包含：居中卡片、锁形/禁止图标、标题“403 无权限”、说明“抱歉，您没有权限访问该页面”、主按钮“返回首页”（`href="/"`）、次按钮“退出登录”（清除 token 回登录页的占位交互）。
-- 视觉：主色 `#2C3E50`、强调色 `#EFA47F`、浅灰背景 `#F5F5F5`、卡片圆角 4px/阴影；沿用 `docs/design/ui/ChenguangAgentDesign.md`。
+- 视觉：沿用现有 `docs/ui/v1_dashboard.html` 蓝色系令牌——页面背景 `--main-bg:#F1F5F9`、白色卡片圆角 8px、主按钮 `--accent:#2563EB`、文字 `#0F172A` 系；与 `docs/ui/v10_forbidden.html` 原型一致。
 - 响应式：桌面居中；窄屏自适应 padding（项目仅 PC 端，优雅降级即可）。
 
 ### 2.2 菜单与路由交互
@@ -240,6 +237,7 @@ git commit -m "frontend: 新增权限码常量与当前用户类型"
 - Create: `app/src/contexts/AuthContext.tsx`
 - Modify: `app/src/components/AuthGuard.tsx`
 - Modify: `app/src/services/auth.ts`、`api/auth.ts`、`mock/auth.ts`
+- Modify: `app/src/pages/Login.tsx`（登录成功后调用 `useAuth().reload()` 再 `navigate('/')`）
 - Test: `npm run build`
 
 **Interfaces:**
@@ -256,6 +254,7 @@ git commit -m "frontend: 新增权限码常量与当前用户类型"
 - 初始化：有 token 时 `loading=true` 调用 `getCurrentUser()`，成功写入 `user`、失败清理；无 token 直接 `loading=false`。
 - 提供 `hasPermission` 按 1.2 规则；`logout()` 调用 `authService.logout()` 并清空状态；监听 `auth:expired` 清空状态。
 - `AuthGuard`：无 token 跳 `/login`；有 token 且 `loading` 显示加载态；`user` 为空且非加载中跳 `/login`。
+- `Login.tsx`：登录成功后调用 `reload()` 加载当前用户权限，再 `navigate('/')`。
 
 - [ ] **Step 3: 验证**
 
@@ -265,7 +264,7 @@ Expected: PASS。
 - [ ] **Step 4: Commit**
 
 ```bash
-git add app/src/contexts/AuthContext.tsx app/src/components/AuthGuard.tsx app/src/services
+git add app/src/contexts/AuthContext.tsx app/src/components/AuthGuard.tsx app/src/services/auth.ts app/src/services/api/auth.ts app/src/services/mock/auth.ts app/src/pages/Login.tsx
 git commit -m "frontend: 新增AuthContext加载当前用户权限"
 ```
 
@@ -284,6 +283,7 @@ git commit -m "frontend: 新增AuthContext加载当前用户权限"
 
 - `Forbidden`：文案“抱歉，您没有权限访问该页面”，按钮“返回首页” `navigate('/')`。
 - `PermissionGuard`：`loading` 返回加载占位；`permissions.every(hasPermission)` 不满足返回 `<Forbidden />`，满足渲染 `children`。
+- `AuthGuard`：位于 `AuthProvider` 内，从 `useAuth()` 读取状态：无 token 跳 `/login`；`loading` 显示加载占位；`user` 为空且非加载中跳 `/login`；否则渲染 `children`。
 
 - [ ] **Step 2: 验证**
 
@@ -301,15 +301,15 @@ git commit -m "frontend: 新增403页面与路由权限守卫组件"
 
 **Files:**
 - Modify: `app/src/App.tsx`
-- Create: `app/src/constants/routePermissions.ts`（可选，集中映射）
+- Create: `app/src/constants/routePermissions.ts`（集中映射，必选）
 
 **Interfaces:**
-- Consumes: `<PermissionGuard>`、`AuthProvider`
+- Consumes: `<PermissionGuard>`、`AuthProvider`、`useAuth`（来自 `frontend-permission-plan.md` Task 2）
 - Produces: 所有 6.4.1 路由按权限拦截，具体路径优先；`/tools/:id/edit` 路由指向 `ToolCreate`
 
 - [ ] **Step 1: 包裹 AuthProvider 并配置路由**
 
-- 在 `AuthGuard` 内（或外层）放松 `AuthProvider`，确保 `PermissionGuard` 可读取 `useAuth`。
+- 在 `App.tsx` 中采用 `<BrowserRouter><AuthProvider><Routes>…</Routes></AuthProvider></BrowserRouter>` 结构（Provider 在 `AuthGuard` 外层），使 `AuthGuard`、`PermissionGuard`、`Login` 与 `DashboardLayout` 均可调用 `useAuth()`。
 - 按 1.3 表为每条 `Route` 的 `element` 包裹 `PermissionGuard`；静态路径路由在配置顺序上置于动态路径之前（如 `/models/providers`、`/agents/create`、`/tools/create`、`/knowledge/create`、`/prompts/create`、`/models/create`）。
 - `/tools/:id/edit` 指向 `ToolCreate`（与 `tool-plan.md` 协同）。
 
@@ -337,7 +337,8 @@ git commit -m "frontend: 路由按权限拦截并补建工具编辑路由"
 - [ ] **Step 1: 菜单配置增加权限元数据**
 
 - 为菜单项标注 `permission?: string` 或 `always: true`；系统管理子项按表过滤，分组可见性为 `children.some(visible)`。
-- 模型管理项：保留 `/models` 入口按 `model:read`；新增“供应商管理”子菜单按 `provider:read`；若 `model:read` 不可见但 `provider:read` 可见，仍显示“模型管理”分组标题与供应商子入口（或直接渲染供应商一级入口——选定：保留分组标题，子项中仅渲染有权限项，以保证入口可达）。
+- 模型管理项：分组标题可见条件 `model:read || provider:read`；子项“模型列表”（`/models`）按 `model:read`、“供应商管理”（`/models/providers`）按 `provider:read` 分别过滤；仅有 `provider:read` 时保留分组标题并只渲染供应商子入口（唯一规则，与 PRD 6.4.1“分组在任一子菜单可见时显示”一致）。
+- 退出登录按钮改为调用 `useAuth().logout()`，确保清空内存权限状态（FR-4.8）。
 
 - [ ] **Step 2: 验证**
 

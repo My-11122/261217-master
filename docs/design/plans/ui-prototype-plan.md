@@ -4,16 +4,16 @@
 
 **Goal:** 基于现有 HTML + CSS + 原生 JavaScript 静态原型（`docs/ui/`）更新 V2 RBAC 相关页面原型：403 无权限页、权限目录与角色授权、供应商管理入口、工具编辑页，以及菜单/按钮按权限显隐的交互示范，作为前端实现与验收的视觉基线。
 
-**Architecture:** 原型为单文件静态 HTML（内联 CSS/JS，无构建依赖），沿用 `docs/design/ui/ChenguangAgentDesign.md` 设计系统与 `docs/ui/v1_dashboard.html` 的侧边栏/卡片/表格样式体系；每个业务模块一个原型文件（`v1`～`v9`），V2 新增 `v10_forbidden.html`；原型中通过模拟权限对象（`currentUser.permissions`）切换不同角色视图，验证菜单/路由/按钮显隐规则。
+**Architecture:** 原型为单文件静态 HTML（内联 CSS/JS，无构建依赖），视觉与布局沿用现有 `docs/ui/v1_dashboard.html` 的蓝色系样式体系（不推倒重做 v1～v9）；每个业务模块一个原型文件（`v1`～`v9`），V2 新增 `v0_login.html`（登录页）与 `v10_forbidden.html`（403 页）；原型中通过模拟权限对象（`currentUser.permissions`）切换不同角色视图，验证菜单/路由/按钮显隐规则。`docs/design/ui/ChenguangAgentDesign.md` 为既有未跟踪参考文档，其令牌摘要已写入本计划，不纳入本次提交。
 
 **Tech Stack:** HTML5、CSS3（Flex/Grid、CSS 变量）、原生 JavaScript（ES6，无框架）、可选 Playwright 截图（人工验收）。
 
-**Spec:** `docs/prd/PROJECT_SPEC_V2.md`（FR-4、6.4.1、6.4.2、AC-13、AC-19、AC-20）、`docs/design/ui/ChenguangAgentDesign.md`
+**Spec:** `docs/prd/PROJECT_SPEC_V2.md`（FR-4、6.4.1、6.4.2、AC-13、AC-19、AC-20）；样式基线：`docs/ui/v1_dashboard.html` `:root` 变量
 
 ## Global Constraints
 
 - 仅 PC 端页面（无移动端/小程序适配要求）；桌面 12 栅格、侧边栏 240px。
-- 设计令牌：主色 `#2C3E50`、强调色 `#EFA47F`、辅助色 `#1ABC9C`、中性背景 `#F5F5F5`、错误红 `#D7393B`；基础字号 16px、行高 1.5；卡片圆角 4px、内边距 16px、带阴影；表格固定表头、隔行 `#F9F9F9`。
+- 样式令牌沿用 `docs/ui/v1_dashboard.html` 现有 `:root` 定义：`--sidebar-dark:#0F172A`、`--accent:#2563EB`、`--main-bg:#F1F5F9`、白色卡片（圆角 8px / 6px / 4px 分层）、表格隔行浅色背景；错误/删除为红色文本按钮。不采用 `ChenguangAgentDesign.md` 的 `#2C3E50/#EFA47F` 色板，也不重写既有原型视觉。
 - 原型文件位于 `docs/ui/`，不引入 npm 构建或外部 CDN 依赖（可离线打开）。
 - 原型中的权限规则必须与 PRD 6.4.1/6.4.2 完全一致，包括跨权限依赖组合条件。
 - 原型只做静态演示，不连接真实后端；Mock 数据可写死在文件内。
@@ -35,7 +35,8 @@
 
 | 原型文件 | 覆盖模块 | V2 变更 |
 |---------|---------|---------|
-| `docs/ui/v1_dashboard.html` | 工作台、登录态布局、个人中心 | 侧边栏同步权限过滤示意与供应商入口 |
+| `docs/ui/v0_login.html`（新增） | 登录页 | 新增静态原型：验证码 + 用户名 + 密码、错误提示、加载态 |
+| `docs/ui/v1_dashboard.html` | 工作台、登录态布局（个人中心 `/profile` 暂无独立原型，沿用该布局与样式） | 侧边栏同步权限过滤示意与供应商入口 |
 | `docs/ui/v2_agents.html` | Agent 列表/详情/创建/版本 | 按钮按 6.4.2 显隐（创建/编辑/删除/启停/回滚） |
 | `docs/ui/v3_models.html` | 模型管理 | 新增“供应商管理”入口与供应商管理页/弹窗（创建/编辑/删除/测试连接）；模型创建/编辑按钮组合条件 |
 | `docs/ui/v4_prompts.html` | Prompt 管理 | 创建/编辑/删除/发布/回滚按钮显隐 |
@@ -62,6 +63,12 @@
 
 ## 2. UI 设计
 
+### 2.0 登录页（`v0_login.html`）
+
+- 布局：左侧品牌区（沿用现有登录页/工作台配色）+ 右侧登录卡片；字段用户名、密码、验证码输入框 + 验证码图片（点击刷新）；“登录”主按钮（`--accent:#2563EB`）。
+- 交互（原生 JS 模拟）：必填校验、验证码刷新占位、错误提示条（验证码错误/密码错误等）、提交加载态“登录中...”；成功后跳转 `v1_dashboard.html`（模拟 `/`）。
+- 验收：离线打开可操作；错误态与加载态可见；色板与 `v1_dashboard.html` 一致。
+
 ### 2.1 403 页面（`v10_forbidden.html`）
 
 ```
@@ -73,7 +80,7 @@
 └─────────────────────────────────────────┘
 ```
 
-- 垂直水平居中，卡片宽度约 420px，浅灰背景 `#F5F5F5`。
+- 垂直水平居中，卡片宽度约 420px，页面背景 `--main-bg:#F1F5F9`，卡片白色圆角 8px，主按钮 `--accent:#2563EB`。
 - 从 URL 查询参数 `?from=/models/create` 可展示受限路径（可选演示）。
 
 ### 2.2 权限管理目录（`v9_system.html` 权限管理页）
@@ -195,24 +202,48 @@ erDiagram
 
 ## 4. 任务分解
 
+### Task 0: 新增登录页原型
+
+**Files:**
+- Create: `docs/ui/v0_login.html`
+
+**Interfaces:**
+- Consumes: `docs/ui/v1_dashboard.html` 现有 `:root` 样式变量
+- Produces: 独立静态登录页原型（可离线打开，含校验、错误提示、加载态、跳转占位）
+
+- [ ] **Step 1: 编写静态原型结构**
+
+按 2.0 布局实现用户名/密码/验证码表单与原生 JS 交互；验证码图片使用内联 SVG/Canvas 占位、点击刷新；“登录”成功后 `location.href='v1_dashboard.html'`。
+
+- [ ] **Step 2: 人工验收**
+
+Run: 浏览器打开 `docs/ui/v0_login.html`
+Expected: 必填校验与错误提示可见、登录按钮加载态生效、色板与 `v1_dashboard.html` 一致。
+
+- [ ] **Step 3: Commit**
+
+```bash
+git add docs/ui/v0_login.html
+git commit -m "docs(ui): 新增登录页静态原型"
+```
+
 ### Task 1: 新增 403 无权限页面原型
 
 **Files:**
 - Create: `docs/ui/v10_forbidden.html`
-- Modify: `docs/ui/v9_system.html`（链接至 403 示例，可选）
 
 **Interfaces:**
-- Consumes: 设计令牌（`ChenguangAgentDesign.md`）
+- Consumes: `docs/ui/v1_dashboard.html` 现有 `:root` 样式变量
 - Produces: 独立静态 403 页面（可离线打开，含返回首页与退出登录占位交互）
 
 - [ ] **Step 1: 编写静态原型结构**
 
-按 2.1 布局，内联 CSS 变量定义色板，页面含语义化 `<main>` 与按钮；“返回首页”指向 `v1_dashboard.html`，“退出登录”清空 `localStorage` 占位并跳转。
+按 2.1 布局，内联 CSS 变量沿用现有蓝色系色板，页面含语义化 `<main>` 与按钮；“返回首页”指向 `v1_dashboard.html`，“退出登录”清空 `localStorage` 占位并跳转 `v0_login.html`。
 
 - [ ] **Step 2: 人工验收**
 
 Run: 浏览器打开 `docs/ui/v10_forbidden.html`
-Expected: 卡片居中、色板与设计文档一致、按钮可点击；窄窗口无横向滚动。
+Expected: 卡片居中、色板与 `v1_dashboard.html` 一致、按钮可点击；窄窗口无横向滚动。
 
 - [ ] **Step 3: Commit**
 
@@ -267,7 +298,7 @@ git commit -m "docs(ui): 更新权限目录与角色授权原型"
 - [ ] **Step 2: 人工验收**
 
 Run: 浏览器打开 `docs/ui/v3_models.html`，切换 `provider_reader` 与 `no_permission` 角色
-Expected: `provider_reader` 可见供应商管理并可操作；`no_permission` 下模型/供应商菜单均不显示。
+Expected: `provider_reader` 可见“模型管理”分组标题与“供应商管理”入口，可查看供应商列表与详情，但创建/编辑/删除/测试连接按钮全部隐藏；`no_permission` 下模型/供应商菜单均不显示。
 
 - [ ] **Step 3: Commit**
 
@@ -330,7 +361,7 @@ Expected: 仅登录菜单（工作台、对话日志、数据统计、系统管�
 - [ ] **Step 3: Commit**
 
 ```bash
-git add docs/ui
+git add docs/ui/v1_dashboard.html docs/ui/v2_agents.html docs/ui/v4_prompts.html docs/ui/v5_kb.html
 git commit -m "docs(ui): 统一各模块原型按钮与菜单权限显隐"
 ```
 

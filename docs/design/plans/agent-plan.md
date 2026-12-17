@@ -48,6 +48,8 @@
 | POST | `/agents/{agent_id}/rollback` | `agent:rollback` |
 
 - 路由通过 `_: User = Depends(require_permission("..."))` 接入；响应模型与业务逻辑不变（`AgentRead`、`AgentVersionRead`、`PageResult[AgentRead]`）。
+- 请求体：`POST /agents/{id}/publish` 为 `PublishRequest{changelog: str}`；`POST /agents/{id}/rollback` 为 `RollbackRequest{version_id: int}`。
+- 既有缺陷修复（由本计划 Task 3 完成）：前端 `app/src/services/api/agent.ts` 的 `rollbackAgent(id, version)` 目前发送 `{ version }` 字段，而后端 `RollbackRequest` 要求 `version_id: int`；Task 3 将方法签名改为 `rollbackAgent(id: number, versionId: number)` 并发送 `{ version_id: versionId }`，`Versions.tsx` 传入 `versionId`（现有 `handleRollback(version, versionId)` 已持有 id），Mock 服务同步调整。权限测试使用 `{"version_id": 1}`，回归测试从版本列表取真实 id。
 
 ### 1.2 前端页面与服务
 
@@ -61,14 +63,14 @@
 | `/agents/:id/versions` | `pages/agent/Versions.tsx` | `agent:read` |
 | `/agents/:id/monitor` | `pages/agent/Monitor.tsx` | `agent:read` |
 
-- 服务：`app/src/services/agent.ts`（Mock/API 切换，现有 `listAgents/getAgent/createAgent/updateAgent/deleteAgent/startAgent/stopAgent/rollbackAgent/getAgentVersions/publishAgent` 等）。
+- 服务：`app/src/services/agent.ts`（Mock/API 切换，现有 `getAgents/getAgent/createAgent/updateAgent/deleteAgent/startAgent/stopAgent/rollbackAgent/getAgentVersions/publishAgent` 等，名称以 `app/src/services/api/agent.ts` 为准）。
 
 ## 2. UI 设计
 
 ### 2.1 页面与原型
 
 - 原型：`docs/ui/v2_agents.html`。
-- 视觉规范：`docs/design/ui/ChenguangAgentDesign.md`。
+- 视觉规范：沿用现有 `docs/ui/v2_agents.html` 蓝色系样式体系（见 `ui-prototype-plan.md`；`ChenguangAgentDesign.md` 仅作辅助参考）。
 
 ### 2.2 页面结构与按钮
 
@@ -203,8 +205,8 @@ async def test_agent_read_only_cannot_create_or_control(client, agent_reader_hea
     assert (await client.post("/api/v1/agents", json={"name": "a", "type": "conversation"}, headers=agent_reader_headers)).status_code == 403
     assert (await client.post("/api/v1/agents/1/start", headers=agent_reader_headers)).status_code == 403
     assert (await client.post("/api/v1/agents/1/stop", headers=agent_reader_headers)).status_code == 403
-    assert (await client.post("/api/v1/agents/1/publish", json={}, headers=agent_reader_headers)).status_code == 403
-    assert (await client.post("/api/v1/agents/1/rollback", json={"version": "v1.0"}, headers=agent_reader_headers)).status_code == 403
+    assert (await client.post("/api/v1/agents/1/publish", json={"changelog": "v2"}, headers=agent_reader_headers)).status_code == 403
+    assert (await client.post("/api/v1/agents/1/rollback", json={"version_id": 1}, headers=agent_reader_headers)).status_code == 403
     assert (await client.get("/api/v1/agents", headers=agent_reader_headers)).status_code == 200
 ```
 
@@ -239,7 +241,7 @@ git commit -m "rbac: Agent管理接口挂载权限校验"
 ```python
 @pytest.mark.asyncio
 async def test_agent_wildcard_allows_publish_but_not_user_create(client, agent_wildcard_headers):
-    res = await client.post("/api/v1/agents/1/publish", json={}, headers=agent_wildcard_headers)
+    res = await client.post("/api/v1/agents/1/publish", json={"changelog": "v2"}, headers=agent_wildcard_headers)
     assert res.status_code in (200, 404)  # 通过权限校验，进入业务逻辑
     denied = await client.post("/api/v1/users", json={"username": "x", "email": "x@example.com", "password": "p"}, headers=agent_wildcard_headers)
     assert denied.status_code == 403
@@ -264,6 +266,8 @@ git commit -m "test: 补充Agent通配符权限放行用例"
 - Modify: `app/src/pages/agent/List.tsx`
 - Modify: `app/src/pages/agent/Detail.tsx`
 - Modify: `app/src/pages/agent/Versions.tsx`
+- Modify: `app/src/services/api/agent.ts`（回滚请求体改为 `version_id`）
+- Modify: `app/src/services/mock/agent.ts`（同步回滚方法签名）
 
 **Interfaces:**
 - Consumes: `useAuth().hasPermission`
@@ -272,7 +276,8 @@ git commit -m "test: 补充Agent通配符权限放行用例"
 - [ ] **Step 1: 实现按钮显隐**
 
 - 列表/详情：新建 `agent:create`；编辑 `agent:update && agent:read`；删除 `agent:delete`；状态切换按钮：`status === 'active'` 时渲染“停止”需 `agent:stop`，否则渲染“启动”需 `agent:start`。
-- 版本页：回滚按钮 `agent:rollback`；不新增发布按钮。
+- 版本页：回滚按钮 `agent:rollback`；不新增发布按钮；`handleRollback(version, versionId)` 调用 `rollbackAgent(Number(id), versionId)`。
+- 回滚接口字段修复：`api/agent.ts` 的 `rollbackAgent(id: number, versionId: number)` 发送 `{ version_id: versionId }`；`mock/agent.ts` 的 `rollbackAgent` 同步改为接收 `versionId: number`（按 id 查找版本或兼容原行为）。
 
 - [ ] **Step 2: 实现路由守卫**
 
@@ -286,8 +291,8 @@ Expected: PASS。
 - [ ] **Step 4: Commit**
 
 ```bash
-git add app/src/App.tsx app/src/pages/agent
-git commit -m "frontend: Agent页面路由与按钮接入权限控制"
+git add app/src/App.tsx app/src/pages/agent/List.tsx app/src/pages/agent/Detail.tsx app/src/pages/agent/Versions.tsx app/src/services/api/agent.ts app/src/services/mock/agent.ts
+git commit -m "frontend: Agent页面路由与按钮接入权限控制并修复回滚请求字段"
 ```
 
 ### Task 4: 原型同步
@@ -317,4 +322,4 @@ git commit -m "docs(ui): Agent原型补充按钮权限演示"
 | AC-8 | Task 2 |
 | AC-10 | Task 1 |
 | AC-13 | Task 3、Task 4 |
-| AC-11 | Task 1 回归 |
+| AC-11 | `test-plan.md` Task 6（`test/test_rbac_regression.py`）Agent 回归 |

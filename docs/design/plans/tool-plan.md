@@ -54,20 +54,26 @@
 
 **`ToolCreate` 改造约定：**
 - `const { id } = useParams(); const isEdit = Boolean(id)`。
-- 编辑模式挂载时调用 `toolService.getTool(Number(id))` 加载详情回填表单（名称、描述、类型、配置、`function_definition`）；加载中显示加载态，失败提示错误。
-- 提交时：创建模式 `toolService.createTool(payload)`；编辑模式 `toolService.updateTool(Number(id), payload)`；成功后 `navigate('/tools')` 或详情。
+- 编辑模式挂载时调用 `toolService.getTool(Number(id))` 加载详情回填表单；加载中显示加载态，失败提示错误。
+- 字段映射规则：
+  - `name`、`description`、`config` 直接回填；`config` 缺省字段与表单默认值合并（如 `timeout` 默认值），避免未定义访问。
+  - **`type` 在编辑模式只读（禁用）**：现有后端 `ToolUpdate` 不含 `type` 字段、服务层不更新类型，故编辑表单不得提交 `type` 变更；创建模式仍可选择类型。
+  - `function_definition.parameters` 回填为表单 `parameters` 数组：遍历 `parameters.properties` 每项生成 `{ name, type, required: parameters.required.includes(name), description }`；提交时再反向生成 `{ type:"object", properties, required }`，保证参数定义不丢失。
+  - 既有不一致记录与显示映射：前端表单类型选项为 `api/function/database`，后端实际类型为 `http_api/builtin/custom_function`（演示数据中存在 `http_api`/`builtin`）。编辑模式仅做**显示类型映射**用于渲染与表单联动：`http_api → api`、`custom_function → function`、`builtin → function`（内置工具不显示 HTTP 配置区），Select 显示映射后的类型且禁用；提交更新 payload 不携带 `type`，不重构类型体系。
+  - Task 2 验证需包含：编辑演示工具（后端 `type=http_api`）时 HTTP API 配置区可见，可修改 URL/方法/Header/超时并成功保存（请求体保留原 `type` 语义，后端忽略 `type` 字段）。
+- 提交时：创建模式调用 `toolService.createTool(payload)`（含 `type`）；编辑模式调用 `toolService.updateTool(Number(id), payload)`（仅 `name/description/config/function_definition`）；成功后 `navigate('/tools')` 或详情。
 - 标题与提交按钮文案区分“创建工具”/“保存修改”。
 
 ### 1.3 服务层
 
-- `app/src/services/tool.ts` 已按 Mock/API 切换，使用现有 `listTools/getTool/createTool/updateTool/deleteTool/enableTool/disableTool/testTool` 方法；不新增接口。
+- `app/src/services/tool.ts` 已按 Mock/API 切换，使用现有 `getTools/getTool/createTool/updateTool/deleteTool/enableTool/disableTool/testTool` 方法（名称以 `app/src/services/api/tool.ts` 为准）；不新增后端接口。
 
 ## 2. UI 设计
 
 ### 2.1 页面与原型
 
 - 原型：`docs/ui/v6_tools.html`（含新增编辑视图）。
-- 视觉规范：`docs/design/ui/ChenguangAgentDesign.md`。
+- 视觉规范：沿用现有 `docs/ui/v6_tools.html` 蓝色系样式体系（见 `ui-prototype-plan.md`；`ChenguangAgentDesign.md` 仅作辅助参考）。
 
 ### 2.2 页面结构与按钮
 
@@ -200,7 +206,7 @@ git commit -m "rbac: 工具管理接口挂载权限校验"
 
 - [ ] **Step 1: 实现编辑模式**
 
-按 1.2 改造 `ToolCreate`：`useParams` 取 `id`，`useEffect` 加载详情回填；提交根据 `isEdit` 分支调用 update/create；加载态与错误提示。
+按 1.2 改造 `ToolCreate`：`useParams` 取 `id`，`useEffect` 加载详情回填（`type` 显示映射为 `http_api→api`/`custom_function→function`/`builtin→function` 并只读，`function_definition.parameters` 还原为 `parameters` 数组，`config` 默认值合并）；提交根据 `isEdit` 分支调用 update/create（更新 payload 不含 `type`）；加载态与错误提示。
 
 - [ ] **Step 2: 注册路由**
 
@@ -231,7 +237,7 @@ git commit -m "frontend: 补建工具编辑路由并支持编辑模式"
 - [ ] **Step 1: 实现**
 
 - 列表：创建按钮 `tool:create`；编辑 `tool:update && tool:read`；删除 `tool:delete`；启用/禁用切换按钮按 `tool.status` 分别校验 `tool:enable` / `tool:disable`；测试入口/操作 `tool:test`（按现有页面结构）。
-- 详情：编辑按钮 `tool:update && tool:read`；执行测试按钮 `tool:test`；启用/禁用同规则。
+- 详情：编辑按钮 `tool:update && tool:read`；执行测试按钮 `tool:test`（现有 `Detail.tsx` 无启用/禁用按钮，本期不新增；启停切换仅在列表页控制）。
 
 - [ ] **Step 2: 验证**
 
@@ -271,4 +277,4 @@ git commit -m "docs(ui): 工具编辑页原型与按钮权限演示"
 | AC-10 | Task 1 |
 | AC-13 | Task 3、Task 4 |
 | AC-20 | Task 2、Task 3、Task 4 |
-| AC-11 | Task 1 回归 |
+| AC-11 | `test-plan.md` Task 6（`test/test_rbac_regression.py`）工具回归 |

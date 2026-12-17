@@ -15,7 +15,7 @@
 - 权限码：`provider:read`、`provider:create`、`provider:update`、`provider:delete`、`provider:test`。
 - 无权限返回 HTTP 403 统一契约；未认证返回 HTTP 401 统一契约。
 - `/models/providers` 路由所需权限 `provider:read`，优先于 `model:read` 前缀匹配规则。
-- 供应商管理菜单入口按 `provider:read` 显示；“模型管理”菜单按 `model:read` 显示。
+- “模型管理”分组标题按 `model:read || provider:read` 显示（分组在任一子项可见时显示）；子项“模型列表”按 `model:read`、子项“供应商管理”按 `provider:read` 显示。
 - 不新增后端接口；不改变现有响应结构。
 - 不做数据级权限（api_key 是否脱敏不在本期范围，保持现状）。
 
@@ -59,7 +59,7 @@
 ### 2.1 页面与原型
 
 - 原型文件：`docs/ui/v3_models.html`（新增供应商管理视图与侧边栏子入口）。
-- 视觉规范：`docs/design/ui/ChenguangAgentDesign.md`；面包屑“模型管理 > 供应商管理”。
+- 视觉规范：沿用现有 `docs/ui/v3_models.html` 蓝色系样式体系（见 `ui-prototype-plan.md`；`ChenguangAgentDesign.md` 仅作辅助参考）；面包屑“模型管理 > 供应商管理”。
 
 ### 2.2 页面结构
 
@@ -78,7 +78,7 @@
 ### 2.3 侧边栏菜单
 
 ```
-模型管理（model:read；分组在任一子项可见时显示）
+模型管理（分组标题：model:read || provider:read，任一子项可见时显示）
   ├─ 模型列表   /models             (model:read)
   └─ 供应商管理 /models/providers   (provider:read)
 ```
@@ -252,4 +252,4 @@ git commit -m "docs(ui): 供应商管理原型与入口"
 | AC-10 | Task 1 |
 | AC-13 | Task 2、Task 3 |
 | AC-19 | Task 2（菜单与路由依赖） |
-| AC-11 | Task 1 回归现有接口 |
+| AC-11 | `test-plan.md` Task 6（`test/test_rbac_regression.py`）供应商回归 |

@@ -51,17 +51,17 @@
 | DELETE | `/knowledge-bases/{kb_id}/segments/{seg_id}` | `knowledge:delete` |
 | POST | `/knowledge-bases/{kb_id}/retrieval-test` | `knowledge:test` |
 
-### 1.2 上传接口依赖替换
+### 1.2 上传接口依赖替换（接口签名示意，非实现代码）
 
 ```python
-# src/modules/knowledge/api.py
+# src/modules/knowledge/api.py（仅签名示意）
 async def upload_document(
     kb_id: int,
     file: UploadFile = File(...),
     user: User = Depends(require_permission("knowledge:upload")),
     svc: KnowledgeService = Depends(get_knowledge_service),
-):
-    ... current_user=str(user.id) ...  # 后续逻辑不变
+) -> ResponseSchema[DocumentRead]: ...
+# 实现约定：将 current_user=str(user.id) 原样传递给 svc.upload_document，其余逻辑不变
 ```
 
 - 其余接口使用 `_: User = Depends(require_permission("..."))`，需要时使用返回的 `user`。
@@ -77,14 +77,14 @@ async def upload_document(
 | `/knowledge/:id/segments` | `pages/knowledge/Segments.tsx` | `knowledge:read` |
 | `/knowledge/:id/test` | `pages/knowledge/Test.tsx` | `knowledge:test && knowledge:read` |
 
-- 服务：`app/src/services/knowledge.ts`（Mock/API 切换，现有方法）。
+- 服务：`app/src/services/knowledge.ts`（Mock/API 切换，现有方法）；本期在 `api/knowledge.ts` 与 `mock/knowledge.ts` 补建 `deleteSegment(kbId, segId)` 方法（见 Task 2）。
 
 ## 2. UI 设计
 
 ### 2.1 页面与原型
 
 - 原型：`docs/ui/v5_kb.html`。
-- 视觉规范：`docs/design/ui/ChenguangAgentDesign.md`。
+- 视觉规范：沿用现有 `docs/ui/v5_kb.html` 蓝色系样式体系（见 `ui-prototype-plan.md`；`ChenguangAgentDesign.md` 仅作辅助参考）。
 
 ### 2.2 页面结构与按钮
 
@@ -97,7 +97,7 @@ async def upload_document(
 | 文档列表 | 重试文档（失败状态行） | `knowledge:retry && knowledge:read` |
 | 文档列表 | 删除文档 | `knowledge:delete` |
 | 分段列表 | 编辑分段 | `knowledge:update && knowledge:read` |
-| 分段列表 | 删除分段 | `knowledge:delete` |
+| 分段列表 | 删除分段（本期补建按钮与确认交互） | `knowledge:delete` |
 | 知识库详情/测试页 | 检索测试（跳转 `/knowledge/:id/test` 并执行测试） | `knowledge:test && knowledge:read` |
 
 - 上传弹窗：文件选择 + 进度/结果提示；成功后刷新文档列表。
@@ -285,34 +285,39 @@ git add src/modules/knowledge/api.py test/test_rbac_authorization.py
 git commit -m "rbac: 知识库接口挂载权限并保留上传用户记录"
 ```
 
-### Task 2: 前端路由与按钮权限
+### Task 2: 前端路由与按钮权限（含补建分段删除入口）
 
 **Files:**
 - Modify: `app/src/App.tsx`（`/knowledge/:id/test` 组合权限）
 - Modify: `app/src/pages/knowledge/List.tsx`
 - Modify: `app/src/pages/knowledge/Detail.tsx`
 - Modify: `app/src/pages/knowledge/Documents.tsx`
-- Modify: `app/src/pages/knowledge/Segments.tsx`
+- Modify: `app/src/pages/knowledge/Segments.tsx`（补建删除分段按钮与确认交互）
 - Modify: `app/src/pages/knowledge/Test.tsx`
+- Modify: `app/src/services/api/knowledge.ts`（新增 `deleteSegment(kbId: number, segId: number): Promise<void>`，调用 `DELETE /knowledge-bases/{kbId}/segments/{segId}`）
+- Modify: `app/src/services/mock/knowledge.ts`（同步新增 `deleteSegment(kbId: number, segId: number): Promise<void>` 的 Mock 实现）
 
 **Interfaces:**
-- Consumes: `useAuth().hasPermission`
-- Produces: 按钮权限符合 2.2；测试页路由守卫 `knowledge:test && knowledge:read`
+- Consumes: `useAuth().hasPermission`、`knowledgeService.deleteSegment(kbId, segId)`
+- Produces: 按钮权限符合 2.2；测试页路由守卫 `knowledge:test && knowledge:read`；分段列表具备删除入口（`knowledge:delete`）
 
 - [ ] **Step 1: 实现**
 
-按 2.2 为各按钮加条件渲染；确保文档/分段页的操作按钮均同时校验 `knowledge:read` 依赖（按 PRD 映射）。
+- 按 2.2 为各按钮加条件渲染；确保文档/分段页的操作按钮均同时校验 `knowledge:read` 依赖（按 PRD 映射）。
+- 分段页（`Segments.tsx`）：现状仅有“编辑/保存/取消”按钮，无删除入口；在每行操作区新增“删除”按钮（需 `knowledge:delete` 权限才渲染），点击弹出确认框，确认后调用 `knowledgeService.deleteSegment(kbId, seg.id)` 并刷新分段列表（同时维护知识库/文档 `segment_count` 的现有刷新逻辑）。
+- 服务层：`api/knowledge.ts` 新增 `deleteSegment`（`apiClient.delete(`/knowledge-bases/${kbId}/segments/${segId}`)`）；`mock/knowledge.ts` 新增对应 Mock（从分段列表中移除并更新计数）。`services/knowledge.ts` 现有切换导出无需改动。
+- `DeleteDocument` 沿用现有方法；无需新增后端接口（后端已提供 `DELETE /knowledge-bases/{kb_id}/segments/{seg_id}`）。
 
 - [ ] **Step 2: 验证**
 
 Run: `cd app && npm run build && npm run lint`
-Expected: PASS。
+Expected: PASS；人工检查：有 `knowledge:delete` 时可见并可删除分段，无该权限时删除按钮不渲染。
 
 - [ ] **Step 3: Commit**
 
 ```bash
-git add app/src/App.tsx app/src/pages/knowledge
-git commit -m "frontend: 知识库页面路由与按钮接入权限控制"
+git add app/src/App.tsx app/src/pages/knowledge/List.tsx app/src/pages/knowledge/Detail.tsx app/src/pages/knowledge/Documents.tsx app/src/pages/knowledge/Segments.tsx app/src/pages/knowledge/Test.tsx app/src/services/api/knowledge.ts app/src/services/mock/knowledge.ts
+git commit -m "frontend: 知识库页面路由与按钮接入权限控制并补建分段删除"
 ```
 
 ### Task 3: 原型同步
@@ -339,6 +344,6 @@ git commit -m "docs(ui): 知识库原型补充按钮权限演示"
 | AC | 覆盖任务 |
 |----|---------|
 | AC-10 | Task 1 |
-| AC-11 | Task 1 上传 `uploaded_by` 回归 |
+| AC-11 | `test-plan.md` Task 6（`test/test_rbac_regression.py`）含上传 `uploaded_by` 断言 |
 | AC-13 | Task 2、Task 3 |
 | AC-19 | Task 1/2 组合依赖（`knowledge:test && knowledge:read` 等） |

@@ -67,8 +67,8 @@
 
 - 系统管理 → 用户管理（`/system/users`）：展示用户与角色分配。
 - 系统管理 → 角色管理（`/system/roles`）：展示角色及其权限集合。
-- 系统管理 → 权限管理（`/system/permissions`）：展示 51 个权限码目录，新增/编辑权限码时有格式校验错误提示。
-- 静态原型统一维护在 `docs/ui/v9_system.html`，设计规范见 `docs/design/ui/ChenguangAgentDesign.md`；403 页面与按钮权限显隐见 `frontend-permission-plan.md`。
+- 系统管理 → 权限管理（`/system/permissions`）：展示 51 个权限码目录，新增权限码时有格式校验提示；编辑模式权限码只读不可修改。
+- 静态原型统一维护在 `docs/ui/v9_system.html`，采用现有 `docs/ui/v1_dashboard.html` 蓝色系样式体系（见 `ui-prototype-plan.md`）；403 页面原型为 `docs/ui/v10_forbidden.html`，按钮权限显隐见 `frontend-permission-plan.md`。
 
 ## 3. 数据库设计（概念模型 + 物理模型）
 
@@ -450,6 +450,8 @@ git commit -m "docs: 新增数据库设计计划书（类图与ER模型）"
 
 ### Task 2: SQLite 外键约束与关联清理
 
+> 本任务是 `PermissionService.delete_permission` 与 `RoleService.delete_role` 关联清理及 SQLite 外键开启的**唯一实现与提交位置**；`permission-plan.md` Task 3 与 `role-plan.md` Task 1 只做验证，不再重复修改服务代码。
+
 **Files:**
 - Modify: `src/infra/database.py`
 - Modify: `src/modules/permission/service.py`
@@ -464,16 +466,22 @@ git commit -m "docs: 新增数据库设计计划书（类图与ER模型）"
 
 ```python
 @pytest.mark.asyncio
-async def test_delete_permission_cleans_role_permissions(db_session):
-    # 构造 role 绑定 permission，调用删除接口/服务后查询 role_permissions
+async def test_delete_permission_cleans_role_permissions(client, admin_headers, db_session, bound_permission):
+    res = await client.delete(f"/api/v1/permissions/{bound_permission.id}", headers=admin_headers)
+    assert res.json()["code"] == 200
+    assert await count_role_permissions_by_permission(db_session, bound_permission.id) == 0
+
+@pytest.mark.asyncio
+async def test_delete_role_cleans_associations(db_session):
+    # 创建角色并绑定权限/用户 → RoleService(db).delete_role(role.id)
+    # 断言 user_roles 与 role_permissions 中该 role_id 记录数为 0
     ...
-    assert remaining == 0
 ```
 
 - [ ] **Step 2: 运行测试确认失败**
 
-Run: `pytest test/test_rbac_authorization.py -k delete_permission_cleans -v`
-Expected: FAIL，`role_permissions` 仍残留记录。
+Run: `pytest test/test_rbac_authorization.py -k "delete_permission_cleans or delete_role_cleans" -v`
+Expected: FAIL，`role_permissions`/`user_roles` 仍残留记录。
 
 - [ ] **Step 3: 实现外键开启与显式清理**
 
@@ -499,4 +507,4 @@ git commit -m "rbac: SQLite开启外键约束并清理权限角色关联"
 |----|---------|------|
 | AC-12 | 各模块 `data-sync-plan.md` | 旧库权限码与通配符同步 |
 | AC-21 | Task 2 | 删除权限后关联清理；SQLite 外键开启 |
-| AC-11 | 全部模块 | 表结构不变，业务 CRUD 回归 |
+| AC-11 | `test-plan.md` Task 6 | 表结构不变，业务 CRUD 回归 |

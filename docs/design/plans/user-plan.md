@@ -51,7 +51,7 @@
 ### 1.2 前端页面与服务
 
 - 页面：`app/src/pages/system/Users.tsx`（路由 `/system/users`，所需权限 `user:read`）。
-- 服务：`app/src/services/system.ts` 按 `USE_MOCK` 切换 `api/system.ts` / `mock/system.ts`；接口类型与后端 Schema 对应。
+- 服务：`Users.tsx`/`Roles.tsx`/`Permissions.tsx` 现有实现按 `USE_MOCK` 直接选择 `apiSystemService`（`app/src/services/api/system.ts`）或 `mockSystemService`（`app/src/services/mock/system.ts`）；本期沿用该方式，不强制改为 `services/system.ts` 统一入口。接口类型与后端 Schema 对应。
 - 权限上下文：`useAuth()`（见 `frontend-permission-plan.md`）。
 
 ## 2. UI 设计
@@ -59,7 +59,7 @@
 ### 2.1 页面与原型
 
 - 原型文件：`docs/ui/v9_system.html`（用户管理视图）。
-- 视觉规范：`docs/design/ui/ChenguangAgentDesign.md`（主色 `#2C3E50`、强调 `#EFA47F`、卡片圆角 4px、表格隔行 `#F9F9F9`）。
+- 视觉规范：沿用现有 `docs/ui/v9_system.html` 蓝色系样式体系（`--sidebar-dark:#0F172A`、`--accent:#2563EB`、`--main-bg:#F1F5F9`，见 `ui-prototype-plan.md`；`ChenguangAgentDesign.md` 仅作辅助参考）。
 
 ### 2.2 页面结构
 
@@ -221,7 +221,7 @@ Expected: PASS。
 - [ ] **Step 3: Commit**
 
 ```bash
-git add app/src/pages/system/Users.tsx app/src/services
+git add app/src/pages/system/Users.tsx app/src/services/api/system.ts app/src/services/mock/system.ts
 git commit -m "frontend: 用户管理页按权限显示操作按钮"
 ```
 
@@ -255,6 +255,6 @@ git commit -m "docs(ui): 用户管理原型补充按钮权限演示"
 |----|---------|
 | AC-6、AC-7 | Task 1 |
 | AC-10 | Task 1 + `authorization-plan.md` Task 4 |
-| AC-11 | Task 1 回归现有用户管理接口 |
+| AC-11 | `test-plan.md` Task 6（`test/test_rbac_regression.py`）用户管理回归 |
 | AC-13 | Task 2、Task 3 |
 | AC-19 | Task 2 |

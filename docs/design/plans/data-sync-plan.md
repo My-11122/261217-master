@@ -4,7 +4,7 @@
 
 **Goal:** 按 PRD 6.2.1 权限目录更新初始化数据，提供幂等的 RBAC 同步入口 `init_data.py --sync-rbac`，并改造 `bootstrap_db.py` 使旧库升级时自动完成权限码迁移与默认授权补齐。
 
-**Architecture:** `init_data.py` 承载 RBAC 常量（51 权限码、默认角色授权）与同步逻辑 `sync_rbac(db)`；全量初始化在有用户时仍执行权限/角色维度对账；`bootstrap_db.py` 在已有库（缺 `alembic_version` 的已有库路径与 `alembic upgrade head` 成功路径）调用 `python init_data.py --sync-rbac`，失败则中止；`src/infra/database.py` 开启 SQLite 外键。
+**Architecture:** 后端权限目录唯一来源为 `src/core/permissions.py`（见 `authorization-plan.md`）：`PERMISSION_DEFS`（51 条）、`ALL_PERMISSION_CODES`、`BUSINESS_PERMISSION_CODES`、`DEFAULT_ROLE_CODES`（admin 51 / operator 40）；`init_data.py` 直接导入这些常量，不再另行维护权限副本，并承载同步逻辑 `sync_rbac(db) -> dict[str, int]`；全量初始化在有用户时仍执行权限/角色维度对账；`bootstrap_db.py` 在已有库（缺 `alembic_version` 的已有库路径与 `alembic upgrade head` 成功路径）调用 `python init_data.py --sync-rbac`，失败则中止；`src/infra/database.py` 开启 SQLite 外键。
 
 **Tech Stack:** Python 3.13、SQLAlchemy 2.0 async、aiosqlite、SQLite/MySQL、Alembic、subprocess 引导脚本。
 
@@ -16,14 +16,14 @@
 - 旧码更名：`user:list→user:read`、`role:list→role:read`、`permission:list→permission:read`（原地更新优先；并存时合并关联后删旧）。
 - 移除 V1 旧通配符码：`agent:*`、`model:*`、`prompt:*`、`knowledge:*`、`tool:*` 及其角色关联。
 - 同步只管理 6.2.1 预置目录；不删除管理员自建的通配符/自定义权限码（上述 V1 旧通配符码与 3 个旧码除外）。
-- 不回收管理员手动调整过的授权；不修改自定义角色；`admin`/`operator` 缺失时按 5.4 创建并授权。
+- 不回收管理员手动调整过的授权（`admin` 仅追加本次新建的缺失预置码；`operator` 仅在无任何业务码的存量迁移态补齐 37 个业务码，已迁移后不再追加/回收）；不修改自定义角色；`admin`/`operator` 缺失时按 5.4 创建并授权。
 - 初始化/同步幂等；对 V1 初始库同步一次后：`admin` 51 码、`operator` 40 码，旧码与旧通配符码不存在，无孤儿关联。
 - `start.bat` 保持 GBK + CRLF，不修改其编码/换行。
 
 ## Review Focus
 
 - 旧库中 `user:list` 与 `user:read` 同时存在：期望角色对两者的关联合并到 `user:read`，`user:list` 被删除，无重复关联。
-- 旧库中管理员给 `admin` 角色加了自定义权限码或删了某个预置码后重复同步：期望自定义码保留、被删的预置码不会因“补齐缺失码”误伤管理员手动调整——补齐仅针对缺失的预置权限记录，不强制回填角色绑定；`admin` 角色仅追加“新创建出来的缺失预置权限”；`operator` 仅追加 37 个业务码（已存在则不重复）。
+- 旧库中管理员给 `admin` 角色加了自定义权限码或删了某个预置码后重复同步：期望自定义码保留、被删的预置码不会因“补齐缺失码”误伤管理员手动调整——补齐仅针对缺失的预置权限记录，不强制回填角色绑定；`admin` 角色仅追加“新创建出来的缺失预置权限”；`operator` 仅在存量迁移态（尚无任何业务码）一次性补齐 37 个业务码；管理员从已迁移的 `operator` 移除业务码后再次同步不得加回。
 - 旧库中 `operator` 不存在：期望创建并绑定 40 码；自定义角色（如 `viewer`）授权保持不变。
 - 空数据库执行 `--sync-rbac` 且表不存在：期望先建表再同步，或给出明确错误；选定：`--sync-rbac` 入口先惰性 `create_all` 所需 RBAC 表，保证可独立运行。
 - `bootstrap_db.py` 中同步命令失败：期望非零退出并打印错误，不静默跳过、不报告“已是最新”。
@@ -38,7 +38,7 @@
 入口：
 - `python init_data.py`：`create_all` → `sync_rbac(db)`（无论是否已有用户）→ 业务演示数据仅在对应表为空时写入。
 - `python init_data.py --sync-rbac`：`create_all`（RBAC 表）→ `sync_rbac(db)` → 退出（不写业务演示数据）。
-- 供测试/其他脚本复用：`async def sync_rbac(db: AsyncSession) -> SyncResult`；`SyncResult` 含 `admin_permissions: int`、`operator_permissions: int`。
+- 供测试/其他脚本复用：`async def sync_rbac(db: AsyncSession) -> dict[str, int]`；返回 `{"admin_permissions": 51, "operator_permissions": 40}`（实际计数）。
 
 `sync_rbac` 算法（单事务）：
 1. **旧码迁移**：对 3 组 `(old, new)`：
@@ -48,14 +48,17 @@
 3. **预置码补齐**：按 `PERMISSION_DEFS` 插入缺失的 51 个权限（`code`、`name`、`description`）；记录新创建的码集合 `created_codes`。
 4. **角色确保与授权**：
    - `admin` 不存在则创建（code=`admin`, name=`管理员`, description 同 `ROLE_DEFS`），并绑定全部 51 码；若已存在，仅追加 `created_codes` 的绑定（保证旧库补齐的缺失预置码加入 `admin`），不回收既有授权。
-   - `operator` 不存在则创建（code=`operator`, name=`运营人员`）并绑定 40 码；若已存在，仅追加 `BUSINESS_PERMISSION_CODES` 中尚未绑定的 37 个业务码（不重复添加 3 个只读码，不回收既有授权）。
+   - `operator` 不存在则创建（code=`operator`, name=`运营人员`）并绑定 40 码；若已存在：仅当其当前**未绑定任何业务权限码**（即 V1 存量迁移态：仅有 3 个只读码或为空）时，补齐 `BUSINESS_PERMISSION_CODES` 中的 37 个业务码；若已绑定任一业务权限码，视为已完成迁移/已被管理员调整，后续同步不再追加或回收，保持管理员手动调整结果。该规则保证：旧库首次同步后 operator 为 40 码（3 只读 + 37 业务）；管理员此后在角色页移除某业务码，再次同步不会被加回。
    - 自定义角色不做任何变更。
    - 关于“管理员手动调整”：若管理员在角色页把某个预置码从 `admin` 移除，`created_codes` 只含本次新插入的记录，因此不会重新加回；若管理员删的是 `permissions` 表中的预置记录，再次同步会重建该权限记录并按规则 ③ 加入 `admin`（符合 FR-3.4 ③），此后不再重复。
-5. 返回统计。
+5. **孤儿关联清理**：删除 `role_permissions` 中 `role_id` 不存在于 `roles` 或 `permission_id` 不存在于 `permissions` 的残留行（以及 `user_roles` 中 `user_id`/`role_id` 不存在于对应主表的行），保证 AC-12“无孤儿关联”。
+6. 返回统计。
 
-**幂等性**：重复执行时，步骤 1/2 无目标，步骤 3 `created_codes` 为空，步骤 4 无新增绑定，数据库无变化。
+**幂等性**：重复执行时，步骤 1/2/5 无目标，步骤 3 `created_codes` 为空，步骤 4 无新增绑定，数据库无变化。
 
 ### 1.2 `bootstrap_db.py` 触发路径（FR-3.7）
+
+> 基线来源说明：`bootstrap_db.py` 当前为仓库**未跟踪的新文件**（`git status` 显示 `?? bootstrap_db.py`），下述“情况 1～4”分支结构以其现有源码为准，本计划只在其上新增 RBAC 同步调用，不改变其原有分支判定与备份重建逻辑。实施前请以工作区中的实际文件为准（若其尚未纳入版本库，改造后需一并提交）。
 
 ```
 情况 2（缺 alembic_version）:
@@ -72,7 +75,7 @@
   build_fresh()（无需额外同步）
 ```
 
-- 新增辅助 `def sync_rbac() -> None: run("init_data.py", "--sync-rbac")`；`run(..., check=True)` 失败抛 `CalledProcessError`，`main` 的 `except` 输出 `[错误]` 并 `sys.exit(1)`，实现“不得静默跳过”。
+- 新增辅助 `def sync_rbac_subprocess() -> None`：内部执行 `run("init_data.py", "--sync-rbac")`；`run(..., check=True)` 失败抛 `CalledProcessError`，`main` 的 `except` 输出 `[错误]` 并 `sys.exit(1)`，实现“不得静默跳过”。
 
 ### 1.3 数据库连接（FR-3.5）
 
@@ -188,23 +191,22 @@ erDiagram
 | `permissions` | `user:list`、`role:list`、`permission:list` + 9 条旧通配符/动作码（共 12 条） | 51 条预置码；3 个旧码已更名；5 个旧通配符码已删除 |
 | `admin` 角色权限 | 12 条（含通配符） | 51 条 |
 | `operator` 角色权限 | 3 条只读码 | 40 条 |
-| `role_permissions` 孤儿行 | 可能存在 | 0 |
+| `role_permissions` / `user_roles` 孤儿行 | 可能存在 | 0（由 `sync_rbac` 步骤 5 清理） |
 
 > 数量说明：V1 `PERM_DEFS` 12 条中 `user:list/role:list/permission:list` 更名后保留，`user:create/user:update/user:delete/role:assign` 本就是新码，`agent:*` 等 5 条通配符删除；缺失的预置码同步补齐并加入 `admin`。
 
 ## 4. 任务分解
 
-### Task 1: 初始化数据常量与 `sync_rbac`
+### Task 1: 权限目录导入与 `sync_rbac`
 
 **Files:**
-- Modify: `init_data.py`
+- Modify: `src/core/permissions.py`（补充 `DEFAULT_ROLE_CODES`，与 `PERMISSION_DEFS` 同属后端唯一目录）
+- Modify: `init_data.py`（导入常量，不再定义本地 `PERM_DEFS`）
 - Test: `test/test_rbac_sync.py`
 
 **Interfaces:**
-- Consumes: ORM 模型 `User`、`Role`、`Permission`、`user_roles`、`role_permissions`
+- Consumes: `src/core/permissions.py` 的 `PERMISSION_DEFS: list[tuple[str, str, str]]`（51 条）、`ALL_PERMISSION_CODES: set[str]`、`BUSINESS_PERMISSION_CODES: set[str]`、`DEFAULT_ROLE_CODES: dict[str, set[str]]`（`admin` 51、`operator` 40）；ORM 模型 `User`、`Role`、`Permission`、`user_roles`、`role_permissions`
 - Produces:
-  - `PERM_DEFS: list[tuple[str, str, str]]`（51 条）
-  - `DEFAULT_ROLE_CODES: dict[str, set[str]]`
   - `async def sync_rbac(db: AsyncSession) -> dict[str, int]`
   - `async def seed_auth(db: AsyncSession) -> None`（创建演示管理员用户仅当 `users` 为空时；总是调用 `sync_rbac`）
 
@@ -226,10 +228,10 @@ async def test_sync_rbac_fresh_db_and_idempotent(db_session):
 Run: `pytest test/test_rbac_sync.py -k fresh_db_and_idempotent -v`
 Expected: FAIL（`sync_rbac` 不存在 / 旧常量 12 条）。
 
-- [ ] **Step 3: 实现常量与 `sync_rbac`**
+- [ ] **Step 3: 实现常量导入与 `sync_rbac`**
 
-- 按 3.3 更新 `PERM_DEFS` 为 51 条；新增 `DEFAULT_ROLE_CODES`（`admin` 51、`operator` 40）。
-- 实现 1.1 五步算法；使用 `select` 查询并在同一事务内 flush；`admin`/`operator` 角色缺失时创建。
+- `src/core/permissions.py` 按 3.3 定义 `PERMISSION_DEFS` 51 条及 `DEFAULT_ROLE_CODES`（`admin` 51、`operator` 40）；`init_data.py` 通过 `from src.core.permissions import PERMISSION_DEFS, ALL_PERMISSION_CODES, BUSINESS_PERMISSION_CODES, DEFAULT_ROLE_CODES` 复用，删除旧 `PERM_DEFS`（12 条）。
+- 实现 1.1 六步算法（含孤儿关联清理）；使用 `select` 查询并在同一事务内 flush；`admin`/`operator` 角色缺失时创建；`operator` 补齐仅在“未绑定任何业务码”的存量迁移态触发。
 - `seed_auth`：删除“存在用户则整体跳过”的早退；创建默认管理员用户仍以 `get_by_username("admin")` 幂等判断；随后调用 `sync_rbac`。
 
 - [ ] **Step 4: 运行测试确认通过**
@@ -261,12 +263,15 @@ git commit -m "rbac: 更新51个权限目录与幂等同步逻辑"
 async def test_sync_rbac_migrates_v1_database(db_session):
     # 构造 V1 权限：user:list/role:list/permission:list + 通配符 agent:* ... + 自定义 custom:x
     # operator 绑定 3 个旧只读码；admin 绑定 12 条 + 自定义码；自定义角色 viewer 绑定 user:list
+    # 额外构造存量孤儿行：role_permissions 插入不存在的 role_id/permission_id 各一条，user_roles 插入不存在的 user_id 一条
     await sync_rbac(db_session)
     codes = await all_permission_codes(db_session)
     assert "user:list" not in codes and "agent:*" not in codes and "custom:x" in codes
     assert await role_permission_count(db_session, "admin") == 51 + 1
     assert await role_permission_count(db_session, "operator") == 40
     assert await viewer_permissions(db_session) == {"user:read"}
+    assert await count_orphan_role_permissions(db_session) == 0
+    assert await count_orphan_user_roles(db_session) == 0
 
 @pytest.mark.asyncio
 async def test_sync_rbac_merges_duplicate_old_and_new_codes(db_session):
@@ -281,6 +286,11 @@ async def test_sync_rbac_does_not_revoke_manual_adjustments(db_session):
     await sync_rbac(db_session)
     assert await role_has_code(db_session, "admin", "agent:create") is False
     assert await role_has_code(db_session, "admin", "custom:x") is True
+    # 管理员手动从 operator 移除一个业务码（如 agent:create）后再次同步：不得加回
+    await remove_role_permission(db_session, "operator", "agent:create")
+    await sync_rbac(db_session)
+    assert await role_has_code(db_session, "operator", "agent:create") is False
+    assert await role_permission_count(db_session, "operator") == 39
 ```
 
 - [ ] **Step 2: 运行测试确认失败**
@@ -292,8 +302,9 @@ Expected: FAIL（缺少迁移/合并/保留逻辑）。
 
 - 旧码：`old` 存在且 `new` 存在时，用 `INSERT ... ON CONFLICT` 语义（SQLAlchemy 先查重再插）合并 `role_permissions`，再删除 `old` 及其关联；仅 `old` 存在时更新 `code`。
 - 旧通配符码：删除前先删 `role_permissions` 对应行。
-- `admin`/`operator` 授权仅追加（`created_codes` / 业务码），绝不删除既有绑定。
+- `admin` 授权仅追加 `created_codes`；`operator` 仅在存量迁移态（无任何业务码）追加 37 个业务码；两者均绝不删除/回收既有绑定，也不在已迁移态重复追加被手动移除的码。
 - `sync_rbac` 仅处理预置目录与旧码/旧通配符码，其余权限码原样保留。
+- 孤儿清理：通过 `NOT EXISTS`/左连接子查询删除 `role_permissions` 与 `user_roles` 中引用的主记录不存在的行；在开启外键的库中这些行本应不存在，此步骤保证存量 SQLite 未开启外键时产生的脏数据被清理。
 
 - [ ] **Step 4: 运行测试确认通过**
 

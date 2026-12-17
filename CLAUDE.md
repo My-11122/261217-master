@@ -52,6 +52,18 @@
 
 提交为单行中文摘要（如 "知识库文件上传完成"、"rbac 模块基础功能完成"）。分支命名 `Feat_xxx`；PR 流程：Fork → 功能分支 → 提交 → 创建 PR。
 
+### 产物审核、提交与推送流程（一命令触发）
+
+**所有生成的产物**（代码、文档、HTML、脚本、配置等）完成后必须经过审核，并在通过后提交、推送：
+
+1. **双智能体并行审核**：在同一条消息中并行启动两个子智能体（定义见 `.claude/agents/`；Claude Code 中使用 Agent/Task 工具），将本次任务产物范围（`git diff`、`git status` 中的本次改动）传入各自提示词，等待两者全部完成后汇总意见。审查为只读，输出「结论（通过/不通过）+ 问题清单（文件路径、行号、建议）」。任一不通过则修复后重新并行审核，最多 3 轮（含首轮）；仍不通过或两者意见冲突无法裁定则中止并交回用户决策。
+   - `AI-Review-Agent`（`ai-review-agent`）：工作内容为「你帮我审查一遍」，原样作为提示词开头
+   - `My-Review-Agent`（`my-review-agent`）：工作内容为「我自己审查一遍」，原样作为提示词开头
+2. **本地提交**：审核通过后，将本次任务的产物提交到本地 git 仓库。**commit 消息必须由用户指定**，不得自行拟定（未提供时先询问，收到答复后继续执行）；用户指定的消息优先于上文默认的单行中文摘要格式。仅提交本次任务的产物：先 `git status` 核对，逐文件 `git add <路径>`，禁止 `git add -A` / `git add .` 带入无关改动或敏感文件（`.env`、`*.db`、日志等）。
+3. **推送远程**：本地提交完成后必须 push 到远程 GitHub 仓库。推送前用 `git remote -v` 确认 remote 指向：`github` → `https://github.com/My-11122/261217-master.git`（推送目标）；`origin` → `https://gitee.com/leifengyang/chenguang-agent-platform.git`（Gitee，禁止推送）；若 remote 指向与预期不符则中止并交回用户确认。命令：`git push github <当前分支>`（以 `git branch --show-current` 为准，当前为 `master`）。本流程为直接推送模式，不改用上文 `Feat_xxx` 分支 + PR 流程。
+
+**触发命令**：`rongchuang-review-commit-push`（可作为纯文本短语发送，也可使用斜杠命令 `/rongchuang-review-commit-push [commit消息]`，定义见 `.claude/commands/rongchuang-review-commit-push.md`）。收到后依次执行上述 1 → 2 → 3（审核 → 按用户指定消息本地提交 → push 到 GitHub）；未提供 commit 消息时先询问，答复后继续，无需再次触发。
+
 ### 环境与配置
 
 - 复制 `.env.example` → `.env`；设置经 `BaseSettings` 加载，`core/config.py:get_settings()` 为 `lru_cache` 单例

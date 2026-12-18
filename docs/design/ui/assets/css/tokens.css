@@ -1,0 +1,72 @@
+/* ==========================================================================
+   辰光 Agent 平台 · 设计令牌
+   浅蓝科技商务主题：深海蓝导航 + 钴蓝主色 + 天青点缀 + 冷白纸面
+   ========================================================================== */
+
+:root {
+  /* ---- 纸面与中性色 ---- */
+  --bg: #EDF3FA;
+  --bg-soft: #F5F9FE;
+  --surface: #FFFFFF;
+  --surface-2: #F7FAFF;
+  --surface-3: #F1F6FC;
+
+  --ink: #0C2340;
+  --ink-2: #2F4A6B;
+  --muted: #5E748D;
+  --faint: #8CA0B6;
+
+  --line: #D7E3F2;
+  --line-2: #E7EFF9;
+  --line-strong: #BFD2E8;
+
+  /* ---- 主色（淡蓝 / 钴蓝） ---- */
+  --blue: #1F6FEB;
+  --blue-600: #1A62D6;
+  --blue-700: #144FBA;
+  --blue-800: #0F3F97;
+  --blue-100: #DCEBFF;
+  --blue-50: #EEF5FF;
+  --sky: #56B8F5;
+  --sky-soft: #D6EEFC;
+
+  /* ---- 语义色（无红/粉） ---- */
+  --teal: #0E9F8A;
+  --teal-700: #0A7A6B;
+  --teal-bg: #E1F6F1;
+  --amber: #B7791F;
+  --amber-700: #95610F;
+  --amber-bg: #FCF1DF;
+  --slate-bg: #EDF2F8;
+  --slate-fg: #52687F;
+
+  /* ---- 侧栏（深海蓝，非纯黑） ---- */
+  --nav: #0E2A50;
+  --nav-2: #0B2245;
+  --nav-3: #143562;
+  --nav-text: #C4D6EE;
+  --nav-muted: #86A2C6;
+  --nav-active: #2A7BF5;
+  --nav-line: rgba(164, 196, 235, 0.14);
+
+  /* ---- 圆角与阴影 ---- */
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --shadow-1: 0 1px 2px rgba(12, 35, 64, 0.06);
+  --shadow-2: 0 6px 20px rgba(12, 35, 64, 0.10);
+  --shadow-3: 0 18px 48px rgba(12, 35, 64, 0.18);
+
+  /* ---- 字体 ---- */
+  --font: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Code", "Cascadia Mono", "SFMono-Regular", Consolas,
+    "Liberation Mono", Menlo, monospace;
+
+  /* ---- 布局 ---- */
+  --sidebar-w: 236px;
+  --topbar-h: 56px;
+  --page-max: 1320px;
+}
